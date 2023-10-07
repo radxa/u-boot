@@ -42,6 +42,7 @@ endif
 
 obj-y += cpu.o
 obj-$(CONFIG_$(PHASE_)RAM) += param.o
+obj-$(CONFIG_MISC_INIT_R) += misc.o
 ifndef CONFIG_SUPPORT_USBPLUG
 obj-$(CONFIG_$(PHASE_)RAM) += sdram.o
 obj-$(CONFIG_$(PHASE_)ROCKCHIP_FPGA) += fpga.o

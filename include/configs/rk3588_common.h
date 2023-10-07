@@ -52,6 +52,8 @@
 
 #define CRYPTO_S_BY_KEYLAD_BASE		0xfe420000
 
+#define CONFIG_MISC_INIT_R
+
 /* rockusb */
 #define CFG_USB_DNL_BASE		0xfc000000
 #define CONFIG_ROCKUSB_G_DNL_PID	0x350b
