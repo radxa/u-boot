@@ -198,7 +198,7 @@ int rockchip_cpuid_from_efuse(const u32 cpuid_offset,
 	return 0;
 }
 
-static int rockchip_cpuid_set(const u8 *cpuid, const u32 cpuid_length)
+int rockchip_cpuid_set(const u8 *cpuid, const u32 cpuid_length)
 {
 	u8 low[cpuid_length / 2], high[cpuid_length / 2];
 	char cpuid_str[cpuid_length * 2 + 1];
