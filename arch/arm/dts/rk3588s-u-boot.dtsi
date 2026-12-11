@@ -7,6 +7,10 @@
 #include <dt-bindings/phy/phy.h>
 
 / {
+	chosen {
+		u-boot,spl-boot-order = &sdmmc, &spi_nor, &sdhci, &spi_nand;
+	};
+
 	aliases {
 		mmc0 = &sdhci;
 		mmc1 = &sdmmc;
