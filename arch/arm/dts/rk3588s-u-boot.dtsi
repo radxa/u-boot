@@ -343,6 +343,16 @@
 	status = "okay";
 };
 
+&otp {
+	bootph-pre-ram;
+	status = "okay";
+};
+
+&rng {
+	bootph-pre-ram;
+	status = "okay";
+};
+
 #ifdef CONFIG_ROCKCHIP_SPI_IMAGE
 &binman {
 	simple-bin-spi {
