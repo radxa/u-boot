@@ -737,6 +737,19 @@ static const struct sdhci_data rk3568_data = {
 	.set_enhanced_strobe = rk3568_sdhci_set_enhanced_strobe,
 };
 
+static const struct sdhci_data rk3572_data = {
+	.set_ios_post = rk3568_sdhci_set_ios_post,
+	.set_clock = rk3568_sdhci_set_clock,
+	.config_dll = rk3568_sdhci_config_dll,
+	.flags = FLAG_TAP_VALUE_SEL,
+	.hs200_txclk_tapnum = DLL_TXCLK_TAPNUM_DEFAULT,
+	.hs400_txclk_tapnum = 0x7,
+	.hs400_cmd_tapnum = 0x7,
+	.hs400_strbin_tapnum = 0x5,
+	.ddr50_strbin_delay_num = 10,
+	.set_enhanced_strobe = rk3568_sdhci_set_enhanced_strobe,
+};
+
 static const struct sdhci_data rk3576_data = {
 	.set_ios_post = rk3568_sdhci_set_ios_post,
 	.set_clock = rk3568_sdhci_set_clock,
@@ -783,8 +796,8 @@ static const struct udevice_id sdhci_ids[] = {
 		.data = (ulong)&rk3562_data,
 	},
 	{
-		.compatible = "rockchip,rk3576-dwcmshc",
-		.data = (ulong)&rk3576_data,
+		.compatible = "rockchip,rk3572-dwcmshc",
+		.data = (ulong)&rk3572_data,
 	},
 	{
 		.compatible = "rockchip,rk3576-dwcmshc",
