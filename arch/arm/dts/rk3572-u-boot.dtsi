@@ -203,10 +203,6 @@
 	status = "okay";
 };
 
-&uart0 {
-	bootph-all;
-};
-
 &usb2phy_grf {
 	bootph-all;
 	status = "okay";
