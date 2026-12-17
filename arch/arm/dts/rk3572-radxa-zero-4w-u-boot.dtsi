@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+#include "rk3572-u-boot.dtsi"
+
+/ {
+	chosen {
+		stdout-path = "serial0:1500000n8";
+	};
+};
+
+&xin24m {
+	bootph-all;
+};
+
+&power {
+	bootph-all;
+};
+
+&uart0 {
+	bootph-all;
+	clocks = <&xin24m>, <&xin24m>;
+	status = "okay";
+};
+
+&uart0m0_xfer_pins {
+	bootph-all;
+};
+
+&sdmmc0 {
+	/delete-property/ sd-uhs-sdr104;
+	no-1-8-v;
+	max-frequency = <50000000>;
+};
+
+&sdmmc0m0_bus4_pins {
+	bootph-all;
+};
+
+&sdmmc0m0_clk_pins {
+	bootph-all;
+};
+
+&sdmmc0m0_cmd_pins {
+	bootph-all;
+};
+
+&sdmmc0m0_det_pins {
+	bootph-all;
+};
+
+&pcfg_pull_up_drv_level_2 {
+	bootph-all;
+};
+
+&i2c0 {
+	bootph-all;
+};
+
+&i2c0m0_xfer_pins {
+	bootph-all;
+};
+
+&pcfg_pull_none_smt {
+	bootph-all;
+};
+
+&rk806 {
+	bootph-all;
+
+	regulators {
+		bootph-all;
+	};
+};
+
+&vcc5v0_sys_s5 {
+	bootph-all;
+};
+
+&vcc_ldo_s3 {
+	bootph-all;
+};
+
+&vcc_3v3_s3 {
+	bootph-all;
+};
+
+&vcc_3v3_s0 {
+	bootph-all;
+};
+
+&vcc_1v8 {
+	bootph-all;
+};
+
+&vcc3v3_sd_s0 {
+	bootph-all;
+};
+
+&vccio_sd_s0 {
+	bootph-all;
+};
+
+&gpio0 {
+	otg-select-hog {
+		bootph-all;
+	};
+};
+
+&usb_drd0_dwc3 {
+	/* Rockchip xHCI binds OTG ports as hosts. Keep J16 in download mode. */
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
+	/delete-property/ role-switch-default-mode;
+};
+
+&usb_drd1_dwc3 {
+	bootph-all;
+};
+
+&u2phy1 {
+	bootph-all;
+};
+
+&u2phy1_otg {
+	bootph-all;
+};
+
+&combphy1_psu {
+	bootph-all;
+};
+
+&pipe_phy1_grf {
+	bootph-all;
+};
+
+&i2c1 {
+	bootph-all;
+};
+
+&i2c1m1_xfer_pins {
+	bootph-all;
+};
+
+&usbc1 {
+	bootph-all;
+
+	connector {
+		bootph-all;
+	};
+};
+
+&usb3_switch {
+	bootph-all;
+};
+
+&vbus5v0_typec {
+	bootph-all;
+};
+
+&zero_4w_typec_int {
+	bootph-all;
+};
+
+&zero_4w_typec_pwren {
+	bootph-all;
+};
+
+&zero_4w_usb3_select {
+	bootph-all;
+};
+
+&pcie1 {
+	bootph-all;
+};
+
+&pcie1_intc {
+	bootph-all;
+};
+
+&combphy2_ps {
+	bootph-all;
+};
+
+&pipe_phy2_grf {
+	bootph-all;
+};
+
+&vcc3v3_pcie1 {
+	bootph-all;
+};
+
+&zero_4w_pcie_pwren {
+	bootph-all;
+};
+
+&zero_4w_pcie_clkreq {
+	bootph-all;
+};
+
+&zero_4w_pcie_reset {
+	bootph-all;
+};
