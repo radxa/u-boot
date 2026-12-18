@@ -93,7 +93,14 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+/* Software receive buffer, see qcom_geni_serial_rx_drain() */
+#define GENI_RX_BUF_SIZE	256
+
 struct msm_serial_data {
+	u8 rx_buf[GENI_RX_BUF_SIZE];
+	unsigned int rx_head;
+	unsigned int rx_tail;
+	bool rx_enabled;
 	phys_addr_t base;
 	u32 baud;
 	u32 oversampling;
@@ -220,6 +227,26 @@ static int msm_serial_setbrg(struct udevice *dev, int baud)
 	return 0;
 }
 
+/*
+ * The receive FIFO only holds a few characters and sending one takes as long
+ * as receiving one. When a whole line is pasted into the console the echo of
+ * each character would let the FIFO overflow, so characters are moved to a
+ * software buffer whenever the driver waits for the hardware.
+ */
+static void qcom_geni_serial_rx_drain(struct msm_serial_data *priv)
+{
+	unsigned int next;
+
+	while (readl(priv->base + SE_GENI_RX_FIFO_STATUS) & RX_FIFO_WC_MSK) {
+		next = (priv->rx_head + 1) % GENI_RX_BUF_SIZE;
+		/* Leave the rest in the FIFO when the buffer is full */
+		if (next == priv->rx_tail)
+			break;
+		priv->rx_buf[priv->rx_head] = readl(priv->base + SE_GENI_RX_FIFOn);
+		priv->rx_head = next;
+	}
+}
+
 /**
  * qcom_geni_serial_poll_bit() - Poll reg bit until desired value or timeout.
  * @base:	Pointer to the concerned serial engine.
@@ -261,6 +288,8 @@ static bool qcom_geni_serial_poll_bit(const struct udevice *dev, int offset,
 		reg = readl(priv->base + offset);
 		if ((bool)(reg & field) == set)
 			return true;
+		if (priv->rx_enabled)
+			qcom_geni_serial_rx_drain(priv);
 		udelay(10);
 		timeout_us -= 10;
 	}
@@ -447,36 +476,32 @@ static int msm_serial_putc(struct udevice *dev, const char ch)
 static int msm_serial_getc(struct udevice *dev)
 {
 	struct msm_serial_data *priv = dev_get_priv(dev);
-	u32 rx_fifo;
-	u32 m_irq_status;
-	u32 s_irq_status;
+	int ch;
 
-	writel(1 << S_OPCODE_SHIFT, priv->base + SE_GENI_S_CMD0);
+	/*
+	 * The read command issued by qcom_geni_serial_start_rx() keeps
+	 * running, so all there is to do is to pick up what arrived. Don't
+	 * restart the receiver or wait for anything in here.
+	 */
+	qcom_geni_serial_rx_drain(priv);
 
-	qcom_geni_serial_poll_bit(dev, SE_GENI_M_IRQ_STATUS, M_SEC_IRQ_EN,
-				  true);
+	if (priv->rx_head == priv->rx_tail)
+		return -EAGAIN;
 
-	m_irq_status = readl(priv->base + SE_GENI_M_IRQ_STATUS);
-	s_irq_status = readl(priv->base + SE_GENI_S_IRQ_STATUS);
-	writel(m_irq_status, priv->base + SE_GENI_M_IRQ_CLEAR);
-	writel(s_irq_status, priv->base + SE_GENI_S_IRQ_CLEAR);
-	qcom_geni_serial_poll_bit(dev, SE_GENI_RX_FIFO_STATUS, RX_FIFO_WC_MSK,
-				  true);
+	ch = priv->rx_buf[priv->rx_tail];
+	priv->rx_tail = (priv->rx_tail + 1) % GENI_RX_BUF_SIZE;
 
-	if (!readl(priv->base + SE_GENI_RX_FIFO_STATUS))
-		return 0;
-
-	rx_fifo = readl(priv->base + SE_GENI_RX_FIFOn);
-	return rx_fifo & 0xff;
+	return ch;
 }
 
 static int msm_serial_pending(struct udevice *dev, bool input)
 {
 	struct msm_serial_data *priv = dev_get_priv(dev);
 
-	if (input)
-		return readl(priv->base + SE_GENI_RX_FIFO_STATUS) &
-			   RX_FIFO_WC_MSK;
+	if (input) {
+		qcom_geni_serial_rx_drain(priv);
+		return (priv->rx_head - priv->rx_tail) % GENI_RX_BUF_SIZE;
+	}
 
 	return readl(priv->base + SE_GENI_TX_FIFO_STATUS) &
 			   TX_FIFO_WC_MSK;
@@ -607,6 +632,7 @@ static int msm_serial_probe(struct udevice *dev)
 	geni_serial_init(dev);
 	msm_geni_serial_setup_rx(dev);
 	qcom_geni_serial_start_rx(dev);
+	priv->rx_enabled = true;
 	qcom_geni_serial_start_tx(priv->base);
 
 	return 0;
