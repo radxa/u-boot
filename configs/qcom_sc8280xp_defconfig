@@ -1,0 +1,40 @@
+# Configuration for building U-Boot as a replacement for XBL Core
+# (the UEFI segment embedded in xbl.elf) on SC8280XP boards.
+# XBL Loader places it at SCL_XBL_CORE_CODE_BASE and enters it at
+# EL1 through TZ and the hypervisor.
+
+#include "qcom_defconfig"
+
+# Otherwise buildman thinks this isn't an ARM platform
+CONFIG_ARM=y
+
+# Address where XBL Loader loads the XBL Core segment
+CONFIG_TEXT_BASE=0x9f000000
+
+# The board devicetree is not in Linux yet
+# CONFIG_OF_UPSTREAM is not set
+CONFIG_DEFAULT_DEVICE_TREE="sc8280xp-radxa-dragon-q8b"
+
+CONFIG_CLK_QCOM_SC8280XP=y
+CONFIG_PINCTRL_QCOM_SC8280XP=y
+CONFIG_INTERCONNECT_QCOM_SC8280XP=y
+CONFIG_QCOM_SCM=y
+CONFIG_QCOM_TZ_STORAGE=y
+CONFIG_QCOM_GENI_FW_PAS=y
+
+# UEFI variables are kept by the uefisecapp trusted application, which we
+# have to start ourselves from the TZAPPS partition
+CONFIG_QCOM_UEFISECAPP=y
+CONFIG_QCOM_QSEECOM_APP_REGION_BASE=0xc1800000
+CONFIG_QCOM_QSEECOM_APP_REGION_SIZE=0x3900000
+CONFIG_EFI_VARIABLE_QCOM_STORE=y
+CONFIG_ENV_IS_IN_EFIVAR=y
+# CONFIG_ENV_IS_NOWHERE is not set
+# CONFIG_ENV_IS_DEFAULT is not set
+
+CONFIG_PCI=y
+CONFIG_PCIE_DW_QCOM=y
+CONFIG_PHY_QCOM_QMP_PCIE=y
+CONFIG_NVME_PCI=y
+CONFIG_CMD_PCI=y
+CONFIG_CMD_NVME=y
