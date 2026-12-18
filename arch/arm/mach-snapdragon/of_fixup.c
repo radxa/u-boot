@@ -18,6 +18,7 @@
 
 #define pr_fmt(fmt) "of_fixup: " fmt
 
+#include <asm/io.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include <dm/of_access.h>
 #include <dm/of.h>
@@ -25,7 +26,9 @@
 #include <dm/lists.h>
 #include <event.h>
 #include <fdt_support.h>
+#include <linux/bitops.h>
 #include <linux/ctype.h>
+#include <linux/delay.h>
 #include <linux/errno.h>
 #include <linker_lists.h>
 #include <stdlib.h>
@@ -333,6 +336,51 @@ static void add_optee_node(struct device_node *root)
 	}
 }
 
+/*
+ * Radxa SC8280XP boards have a socketed UFS module. Its presence is signalled
+ * on TLMM GPIO 10, which the module ties to ground. The vendor firmware checks
+ * the same pin before bringing up UFS. Without a module the host controller
+ * and PHY are disabled so that we don't waste time (and print errors) trying
+ * to bring up a link.
+ */
+#define SC8280XP_TLMM_BASE		0x0f100000
+#define TLMM_GPIO_CFG(n)		(SC8280XP_TLMM_BASE + (n) * 0x1000)
+#define TLMM_GPIO_IN_OUT(n)		(SC8280XP_TLMM_BASE + (n) * 0x1000 + 0x4)
+#define TLMM_GPIO_CFG_PULL_UP		3
+#define RADXA_Q8_UFS_DET_GPIO		10
+
+static const char * const radxa_q8_ufs_nodes[] = {
+	"/soc@0/ufshc@1d84000",
+	"/soc@0/phy@1d87000",
+};
+
+static void fixup_radxa_q8_ufs(struct device_node *root)
+{
+	struct device_node *np;
+	int i, ret;
+
+	if (!of_device_is_compatible(root, "radxa,dragon-q8b", NULL, NULL))
+		return;
+
+	/* GPIO function, input, 2mA, pull-up */
+	writel(TLMM_GPIO_CFG_PULL_UP, TLMM_GPIO_CFG(RADXA_Q8_UFS_DET_GPIO));
+	udelay(100);
+	if (!(readl(TLMM_GPIO_IN_OUT(RADXA_Q8_UFS_DET_GPIO)) & BIT(0))) {
+		debug("UFS module present\n");
+		return;
+	}
+
+	debug("No UFS module, disabling UFS\n");
+	for (i = 0; i < ARRAY_SIZE(radxa_q8_ufs_nodes); i++) {
+		np = of_find_node_by_path(radxa_q8_ufs_nodes[i]);
+		if (!np)
+			continue;
+		ret = of_write_prop(np, "status", strlen("disabled") + 1, "disabled");
+		if (ret)
+			log_warning("Failed to disable %s: %d\n", np->name, ret);
+	}
+}
+
 #define time_call(func, ...) \
 	do { \
 		u64 start = timer_get_us(); \
@@ -345,6 +393,7 @@ static int qcom_of_fixup_nodes(void * __maybe_unused ctx, struct event *event)
 	struct device_node *root = event->data.of_live_built.root;
 
 	time_call(fixup_usb_nodes, root);
+	time_call(fixup_radxa_q8_ufs, root);
 
 	if (IS_ENABLED(CONFIG_OPTEE) && is_optee_smc_api())
 		time_call(add_optee_node, root);
