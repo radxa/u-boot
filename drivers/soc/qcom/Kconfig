@@ -36,6 +36,45 @@ config QCOM_SCM
 	  secure world, like protected registers or the paravirtualised SMMUv3
 	  on SC8280XP.
 
+config QCOM_UEFISECAPP
+	bool "Qualcomm uefisecapp (UEFI variable store) client"
+	depends on QCOM_SCM && EFI_PARTITION
+	help
+	  Say y here to talk to the "uefisecapp" trusted application, which
+	  keeps the UEFI variables on platforms running Qualcomm's secure OS.
+	  If no earlier boot stage started the application it is loaded from
+	  the firmware partition and pointed at the variable store.
+
+if QCOM_UEFISECAPP
+
+config QCOM_UEFISECAPP_PARTITION
+	string "Partition holding the uefisecapp image"
+	default "TZAPPS"
+
+config QCOM_UEFISECAPP_FILE
+	string "Path of the uefisecapp image in that partition"
+	default "TZAPPS/UEFISEC.MBN"
+
+config QCOM_UEFISECAPP_STORAGE_ID
+	hex "Secure OS storage device ID of the variable store"
+	default 0xb
+	help
+	  Device the variable tables are kept on, as numbered by the secure
+	  OS. The default is the SPI NOR flash, which TrustZone accesses on
+	  its own. Stores which need the normal world to carry out the
+	  storage accesses (RPMB) are not supported.
+
+config QCOM_QSEECOM_APP_REGION_BASE
+	hex "Base of the memory region for trusted applications"
+	help
+	  Memory the secure OS loads applications into. It has to match the
+	  region reserved for this purpose in the platform's memory map.
+
+config QCOM_QSEECOM_APP_REGION_SIZE
+	hex "Size of the memory region for trusted applications"
+
+endif
+
 config QCOM_SMEM
 	bool "Qualcomm SMEM support"
 	help
