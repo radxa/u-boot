@@ -195,6 +195,15 @@ config CLK_QCOM_SC7280
 	  on the Snapdragon SC7280 SoC. This driver supports the clocks
 	  and resets exposed by the GCC hardware block.
 
+config CLK_QCOM_SC8280XP
+	bool "Qualcomm SC8280XP GCC"
+	select CLK_QCOM
+	select CLK_QCOM_RPMH
+	help
+	  Say Y here to enable support for the Global Clock Controller
+	  on the Snapdragon SC8280XP SoC. This driver supports the clocks
+	  and resets exposed by the GCC hardware block.
+
 config CLK_QCOM_X1E80100
 	bool "Qualcomm X1E80100 GCC"
 	select CLK_QCOM
