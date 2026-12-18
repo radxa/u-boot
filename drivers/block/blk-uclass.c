@@ -38,6 +38,7 @@ static struct {
 	{ UCLASS_RKMTD, "rkmtd" },
 	{ UCLASS_MTD, "mtd" },
 	{ UCLASS_MTD, "ubi" },
+	{ UCLASS_FIRMWARE, "tzflash" },
 };
 
 enum uclass_id blk_get_uclass_id(const char *uclass_idname)

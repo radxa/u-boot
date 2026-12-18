@@ -484,6 +484,13 @@ static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part
 	struct blk_desc *desc;
 	int ret, partnum;
 
+	/*
+	 * The boot flash may only be reachable through TrustZone, in which
+	 * case its block device shows up once the storage service was probed.
+	 */
+	if (IS_ENABLED(CONFIG_QCOM_TZ_STORAGE))
+		uclass_probe_all(UCLASS_FIRMWARE);
+
 	uclass_foreach_dev_probe(UCLASS_BLK, *blk_dev) {
 		if (device_get_uclass_id(*blk_dev) != UCLASS_BLK)
 			continue;

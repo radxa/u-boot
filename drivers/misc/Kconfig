@@ -92,6 +92,16 @@ config GXP_EEPROM
 	  on HPE GXP BMC SoCs. This region contains board data such as
 	  MAC addresses, serial number, and part number.
 
+config QCOM_TZ_STORAGE
+	bool "Qualcomm TrustZone storage service"
+	depends on QCOM_SCM && BLK
+	select FIRMWARE
+	help
+	  Say y here to access the boot SPI NOR flash of platforms where it is
+	  owned by TrustZone and only reachable through the storage SIP
+	  service, like SC8280XP. The flash shows up as a "tzflash" block
+	  device.
+
 config QCOM_GENI
 	bool "Qualcomm Generic Interface (GENI) driver"
 	depends on MISC
