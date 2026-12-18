@@ -583,6 +583,8 @@ struct qmp_pcie_priv {
 	unsigned int clk_count;
 
 	struct clk pipe_clk;
+	struct clk pipediv2_clk;
+	bool has_pipediv2_clk;
 
 	struct reset_ctl *resets;
 	unsigned int reset_count;
@@ -890,6 +892,8 @@ static int qmp_pcie_power_on(struct phy *phy)
 	qmp_pcie_init_registers(qmp, cfg);
 
 	clk_enable(&qmp->pipe_clk);
+	if (qmp->has_pipediv2_clk)
+		clk_enable(&qmp->pipediv2_clk);
 
 	if (cfg->has_nocsr_reset)
 		reset_deassert(&qmp->nocsr_reset);
@@ -916,6 +920,8 @@ static int qmp_pcie_power_off(struct phy *phy)
 	struct qmp_pcie_priv *qmp = dev_get_priv(phy->dev);
 	const struct qmp_pcie_cfg *cfg = qmp->cfg;
 
+	if (qmp->has_pipediv2_clk)
+		clk_disable(&qmp->pipediv2_clk);
 	clk_disable(&qmp->pipe_clk);
 
 	/* PHY reset */
@@ -1010,6 +1016,10 @@ static int qmp_pcie_clk_init(struct udevice *dev, struct qmp_pcie_priv *qmp)
 	ret = clk_get_by_name(dev, "pipe", &qmp->pipe_clk);
 	if (ret)
 		dev_warn(dev, "failed to get pipe clock\n");
+
+	/* Only some platforms have a divided pipe clock for the controller */
+	if (!clk_get_by_name(dev, "pipediv2", &qmp->pipediv2_clk))
+		qmp->has_pipediv2_clk = true;
 
 	return 0;
 
