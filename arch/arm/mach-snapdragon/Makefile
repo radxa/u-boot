@@ -13,3 +13,6 @@ obj-$(CONFIG_EFI_HAVE_CAPSULE_SUPPORT) += capsule_update.o
 endif
 
 obj-$(CONFIG_OF_LIVE) += of_fixup.o
+ifneq ($(CONFIG_SPL_BUILD),y)
+obj-$(CONFIG_QCOM_SCM) += sc8280xp.o
+endif
