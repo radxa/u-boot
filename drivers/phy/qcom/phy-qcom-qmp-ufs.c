@@ -927,6 +927,9 @@ struct qmp_ufs_cfg_tbls {
 	int pcs_num;
 };
 
+/* Submode (HS gear) up to which the HS-G4 sequence is used */
+#define QMP_UFS_HS_G4	4
+
 /* struct qmp_ufs_cfg - per-PHY initialization config */
 struct qmp_ufs_cfg {
 	int lanes;
@@ -1409,12 +1412,24 @@ static void qmp_ufs_pcs_init(struct qmp_ufs_priv *qmp, const struct qmp_ufs_cfg_
 
 static void qmp_ufs_init_registers(struct qmp_ufs_priv *qmp, const struct qmp_ufs_cfg *cfg)
 {
-	/* We support 'PHY_MODE_UFS_HS_B' mode & 'UFS_HS_G3' submode for now. */
+	/* Only 'PHY_MODE_UFS_HS_B' mode is supported */
 	qmp_ufs_serdes_init(qmp, &cfg->tbls);
 	qmp_ufs_serdes_init(qmp, &cfg->tbls_hs_b);
 	qmp_ufs_serdes_init(qmp, &cfg->tbls_hs_g4);
 	qmp_ufs_lanes_init(qmp, &cfg->tbls);
 	qmp_ufs_pcs_init(qmp, &cfg->tbls);
+
+	/*
+	 * The lane and PCS settings of the HS-G4 sequence apply to all gears
+	 * up to HS-G4 and are what makes that gear work in the first place.
+	 * They are only applied if the host controller driver announced the
+	 * gear it is going to use: there is no sequence for the gears above
+	 * HS-G4, which rely on the main one.
+	 */
+	if (qmp->submode && qmp->submode <= QMP_UFS_HS_G4) {
+		qmp_ufs_lanes_init(qmp, &cfg->tbls_hs_g4);
+		qmp_ufs_pcs_init(qmp, &cfg->tbls_hs_g4);
+	}
 }
 
 static int qmp_ufs_do_reset(struct qmp_ufs_priv *qmp)
@@ -1732,9 +1747,23 @@ static int qmp_ufs_probe(struct udevice *dev)
 	return 0;
 }
 
+static int qmp_ufs_set_mode(struct phy *phy, enum phy_mode mode, int submode)
+{
+	struct qmp_ufs_priv *qmp = dev_get_priv(phy->dev);
+
+	if (mode != PHY_MODE_UFS_HS_B)
+		return -EINVAL;
+
+	qmp->mode = mode;
+	qmp->submode = submode;
+
+	return 0;
+}
+
 static struct phy_ops qmp_ufs_ops = {
 	.power_on = qmp_ufs_power_on,
 	.power_off = qmp_ufs_power_off,
+	.set_mode = qmp_ufs_set_mode,
 };
 
 static const struct udevice_id qmp_ufs_ids[] = {
