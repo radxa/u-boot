@@ -15,6 +15,7 @@
 #include <asm-generic/unaligned.h>
 #include <cpu_func.h>
 #include <fdt_support.h>
+#include <fdtdec.h>
 #include <linux/errno.h>
 #include <linux/sizes.h>
 #include <sort.h>
@@ -24,9 +25,85 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
-static struct mm_region rbx_mem_map[CONFIG_NR_DRAM_BANKS + 2] = { { 0 } };
+/* Peripherals, DRAM banks, PCI host bridge windows and the terminator */
+#define QCOM_MAX_PCI_WINDOWS	8
+static struct mm_region rbx_mem_map[CONFIG_NR_DRAM_BANKS + QCOM_MAX_PCI_WINDOWS + 2] = { { 0 } };
 
 struct mm_region *mem_map = rbx_mem_map;
+
+/*
+ * PCIe controllers on newer SoCs have their ECAM and 64-bit memory windows
+ * above 4GiB, often in a hole between two DRAM banks. They aren't covered by
+ * the peripheral mapping below the first bank, so look them up in the
+ * devicetree: one device mapping per enabled host bridge, spanning everything
+ * it decodes above the peripheral mapping.
+ */
+static int map_pci_windows(struct mm_region *map, int max, phys_addr_t periph_end)
+{
+	const void *fdt = gd->fdt_blob;
+	int node = -1, count = 0, len, i;
+	const fdt32_t *prop;
+
+	if (!CONFIG_IS_ENABLED(PCI))
+		return 0;
+
+	while (count < max) {
+		u64 start = U64_MAX, end = 0, addr, size;
+
+		node = fdt_node_offset_by_prop_value(fdt, node, "device_type", "pci", 4);
+		if (node < 0)
+			break;
+
+		if (!fdtdec_get_is_enabled(fdt, node))
+			continue;
+
+		/* Host bridges use 3 address cells and 2 size cells, parents 2/2 */
+		prop = fdt_getprop(fdt, node, "ranges", &len);
+		for (i = 0; prop && i + 7 <= len / sizeof(*prop); i += 7) {
+			addr = get_unaligned_be64(&prop[i + 3]);
+			size = get_unaligned_be64(&prop[i + 5]);
+			if (addr < periph_end || !size)
+				continue;
+			start = min(start, addr);
+			end = max(end, addr + size);
+		}
+
+		prop = fdt_getprop(fdt, node, "reg", &len);
+		for (i = 0; prop && i + 4 <= len / sizeof(*prop); i += 4) {
+			addr = get_unaligned_be64(&prop[i]);
+			size = get_unaligned_be64(&prop[i + 2]);
+			if (addr < periph_end || !size)
+				continue;
+			start = min(start, addr);
+			end = max(end, addr + size);
+		}
+
+		if (start >= end)
+			continue;
+
+		/* Never map over DRAM, which has its own (cacheable) mapping */
+		for (i = 0; i < CONFIG_NR_DRAM_BANKS && gd->dram[i].size; i++) {
+			if (start < gd->dram[i].start + gd->dram[i].size &&
+			    end > gd->dram[i].start)
+				break;
+		}
+		if (i < CONFIG_NR_DRAM_BANKS && gd->dram[i].size) {
+			log_warning("PCI window %#llx-%#llx overlaps DRAM, not mapped\n",
+				    start, end);
+			continue;
+		}
+
+		map[count].phys = start;
+		map[count].virt = start;
+		map[count].size = end - start;
+		map[count].attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+				   PTE_BLOCK_NON_SHARE |
+				   PTE_BLOCK_PXN | PTE_BLOCK_UXN;
+		count++;
+	}
+
+	return count;
+}
 
 static void build_mem_map(void)
 {
@@ -53,6 +130,9 @@ static void build_mem_map(void)
 		mem_map[i].attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | \
 				   PTE_BLOCK_INNER_SHARE;
 	}
+
+	i += map_pci_windows(&mem_map[i], ARRAY_SIZE(rbx_mem_map) - 1 - i,
+			     gd->dram[0].start);
 
 	mem_map[i].phys = UINT64_MAX;
 	mem_map[i].size = 0;
