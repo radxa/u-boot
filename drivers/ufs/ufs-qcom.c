@@ -177,12 +177,8 @@ static u32 ufs_qcom_get_hs_gear(struct ufs_hba *hba)
 {
 	struct ufs_qcom_priv *priv = dev_get_priv(hba->dev);
 
-	/*
-	 * TOFIX: v4 controllers *should* be able to support HS Gear 4
-	 * but so far pwr_mode switch is failing on v4 controllers and HS Gear 4.
-	 * only enable HS Gear > 3 for Controlers major version 5 and later.
-	 */
-	if (priv->hw_ver.major > 0x4)
+	/* Controllers from major version 4 on tell which gears they support */
+	if (priv->hw_ver.major >= 0x4)
 		return UFS_QCOM_MAX_GEAR(ufshcd_readl(hba, REG_UFS_PARAM0));
 
 	/* Default is HS-G3 */
@@ -228,6 +224,16 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 			 __func__, ret);
 		return ret;
 	}
+
+	/*
+	 * Let the PHY know the highest gear we may switch to, some need
+	 * gear specific settings. PHY drivers without those don't care.
+	 */
+	ret = generic_phy_set_mode(&phy, PHY_MODE_UFS_HS_B,
+				   ufs_qcom_get_hs_gear(hba));
+	if (ret && ret != -ENOSYS)
+		dev_warn(hba->dev, "%s: phy set mode failed, ret = %d\n",
+			 __func__, ret);
 
 	/* phy initialization */
 	ret = generic_phy_init(&phy);
