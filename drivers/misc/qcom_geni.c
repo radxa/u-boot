@@ -10,6 +10,7 @@
 #include <part.h>
 #include <dm/device.h>
 #include <dm/read.h>
+#include <soc/qcom/scm.h>
 #include <dm/device-internal.h>
 #include <dm/lists.h>
 #include <elf.h>
@@ -604,6 +605,20 @@ static int qcom_geni_fw_initialise(void)
 		pr_err("Failed to read firmware from partition\n");
 		free(fw_buf);
 		return 0;
+	}
+
+	/*
+	 * Where TrustZone owns the access control of the serial engines it
+	 * has to see the firmware first: it programs the engines it was
+	 * configured to load and only then lets us touch the others.
+	 */
+	if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
+		ret = qcom_pas_load(QCOM_PAS_ID_QUPV3FW, fw_buf, fw_size, true);
+		if (ret) {
+			pr_err("Failed to hand the firmware to TrustZone: %d\n", ret);
+			free(fw_buf);
+			return 0;
+		}
 	}
 
 mini_core:
