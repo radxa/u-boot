@@ -1046,7 +1046,7 @@ static int rpmh_regulator_probe(struct udevice *dev)
 	strlcpy(name, init_data->supply_name, sizeof(name));
 	strlcat(name, "-supply", sizeof(name));
 	ret = device_get_supply_regulator(dev->parent, name, &priv->supply);
-	if (ret)
+	if (ret && ret != -ENOENT)
 		dev_warn(dev, "Failed to get supply regulator %s for %s: %d\n",
 		       init_data->supply_name, dev->name, ret);
 
