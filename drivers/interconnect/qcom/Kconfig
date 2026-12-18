@@ -11,6 +11,13 @@ config INTERCONNECT_QCOM_SC7280
 	help
 	  Enable support for the interconnect driver for the SC7280 SoC.
 
+config INTERCONNECT_QCOM_SC8280XP
+	bool "Enable interconnect support for SC8280XP SoC"
+	depends on INTERCONNECT_QCOM_RPMH
+	help
+	  Enable support for the interconnect driver for the SC8280XP SoC,
+	  used to vote for bus bandwidth through RPMh.
+
 config INTERCONNECT_QCOM_QCS8300
 	bool "Enable interconnect support for QCS8300 SoC"
 	depends on INTERCONNECT_QCOM_RPMH
