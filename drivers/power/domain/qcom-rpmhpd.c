@@ -133,14 +133,18 @@ static int rpmhpd_power_on(struct power_domain *pd)
 		return -EINVAL;
 
 	rpmhpds = desc->rpmhpds;
-	curr_rpmhpd = rpmhpds[pd->id];
 
-	/* Do nothing for undefined power domains */
-	if (!curr_rpmhpd) {
-		log_warning("Power domain id (%ld) not supported\n",
-			    pd->id);
+	/*
+	 * Do nothing for undefined power domains. Platforms using the stub
+	 * descriptor have none at all, the rails are left as the previous
+	 * boot stage configured them.
+	 */
+	if (pd->id >= desc->num_pds || !rpmhpds[pd->id]) {
+		log_debug("Power domain id (%ld) not supported\n", pd->id);
 		return 0;
 	}
+
+	curr_rpmhpd = rpmhpds[pd->id];
 
 	corner = curr_rpmhpd->enable_corner;
 
@@ -165,14 +169,18 @@ static int rpmhpd_power_off(struct power_domain *pd)
 		return -EINVAL;
 
 	rpmhpds = desc->rpmhpds;
-	curr_rpmhpd = rpmhpds[pd->id];
 
-	/* Do nothing for undefined power domains */
-	if (!curr_rpmhpd) {
-		log_warning("Power domain id (%ld) not supported\n",
-			    pd->id);
+	/*
+	 * Do nothing for undefined power domains. Platforms using the stub
+	 * descriptor have none at all, the rails are left as the previous
+	 * boot stage configured them.
+	 */
+	if (pd->id >= desc->num_pds || !rpmhpds[pd->id]) {
+		log_debug("Power domain id (%ld) not supported\n", pd->id);
 		return 0;
 	}
+
+	curr_rpmhpd = rpmhpds[pd->id];
 
 	corner = 0;
 
