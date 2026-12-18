@@ -25,6 +25,17 @@ config QCOM_RPMH
 	  Say y here to support the Qualcomm RPMh (resource peripheral manager)
 	  if you need to control regulators on Qualcomm platforms, say y here.
 
+config QCOM_SCM
+	bool "Qualcomm Secure Channel Manager (SCM) calls"
+	depends on ARM64
+	select ARM_SMCCC
+	help
+	  Say y here to enable the helpers used to make SIP calls into
+	  Qualcomm TrustZone and the hypervisor. They are needed for a few
+	  resources which the non-secure world can only configure through the
+	  secure world, like protected registers or the paravirtualised SMMUv3
+	  on SC8280XP.
+
 config QCOM_SMEM
 	bool "Qualcomm SMEM support"
 	help
