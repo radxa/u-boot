@@ -97,7 +97,8 @@ config ENV_IS_DEFAULT
 		     !ENV_IS_IN_MMC && !ENV_IS_IN_NAND && \
 		     !ENV_IS_IN_NVRAM && !ENV_IS_IN_ONENAND && \
 		     !ENV_IS_IN_REMOTE && !ENV_IS_IN_SPI_FLASH && \
-		     !ENV_IS_IN_UBI && !ENV_IS_IN_MTD && !ENV_IS_IN_SCSI
+		     !ENV_IS_IN_UBI && !ENV_IS_IN_MTD && !ENV_IS_IN_SCSI && \
+		     !ENV_IS_IN_EFIVAR
 	select ENV_IS_NOWHERE
 
 config ENV_IS_NOWHERE
@@ -309,6 +310,17 @@ config ENV_IS_IN_NAND
 	  "nand env.oob" command can be used to record this offset.
 	  Currently, CONFIG_ENV_OFFSET_REDUND is not supported when
 	  using CONFIG_ENV_OFFSET_OOB.
+
+config ENV_IS_IN_EFIVAR
+	bool "Environment in a UEFI variable"
+	depends on EFI_VARIABLE_QCOM_STORE
+	help
+	  Define this to keep the environment in a non-volatile UEFI boot
+	  service variable. This needs a variable store which is provided by
+	  firmware and works before U-Boot's UEFI sub-system is initialised,
+	  like the uefisecapp trusted application on Qualcomm platforms. No
+	  storage has to be set aside for the environment and CONFIG_ENV_SIZE
+	  is not used; the limit is the largest variable the store accepts.
 
 config ENV_IS_IN_SCSI
 	bool "Environment in an SCSI device"

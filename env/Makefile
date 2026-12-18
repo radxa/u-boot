@@ -22,6 +22,7 @@ endif
 
 obj-$(CONFIG_$(PHASE_)ENV_IS_NOWHERE) += nowhere.o
 obj-$(CONFIG_$(PHASE_)ENV_IS_IN_MMC) += mmc.o
+obj-$(CONFIG_ENV_IS_IN_EFIVAR) += efivar.o
 obj-$(CONFIG_$(PHASE_)ENV_IS_IN_FAT) += fat.o
 obj-$(CONFIG_$(PHASE_)ENV_IS_IN_EXT4) += ext4.o
 obj-$(CONFIG_$(PHASE_)ENV_IS_IN_NAND) += nand.o
