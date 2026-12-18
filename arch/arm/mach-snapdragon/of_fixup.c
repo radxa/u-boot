@@ -25,6 +25,7 @@
 #include <dm/lists.h>
 #include <event.h>
 #include <fdt_support.h>
+#include <linux/ctype.h>
 #include <linux/errno.h>
 #include <linker_lists.h>
 #include <stdlib.h>
@@ -116,6 +117,73 @@ static bool has_driver_for_node(struct device_node *np)
 	return false;
 }
 
+#define QCOM_DWC3_MP_MAX_PHYS	8
+
+/*
+ * Multiport controllers: drop every super-speed PHY which has no driver and
+ * keep all the high-speed ones. If anything was dropped the whole controller
+ * is limited to high-speed, as the pipe clock mux is shared by all ports.
+ */
+static int fixup_qcom_dwc3_mp(struct device_node *glue_np,
+			      struct device_node *dwc3)
+{
+	const int names_size = QCOM_DWC3_MP_MAX_PHYS * 8;
+	int len, i, ret, count = 0, names_len = 0;
+	__be32 *new_phys;
+	char *new_names;
+	const __be32 *phandles;
+	const char *name;
+
+	phandles = of_get_property(dwc3, "phys", &len);
+	if (!phandles)
+		return 0;
+	len /= sizeof(*phandles);
+	if (len > QCOM_DWC3_MP_MAX_PHYS)
+		return -E2BIG;
+
+	/* The live tree keeps pointers to the property values: never freed */
+	new_phys = calloc(QCOM_DWC3_MP_MAX_PHYS, sizeof(*new_phys));
+	new_names = calloc(1, names_size);
+	if (!new_phys || !new_names)
+		return -ENOMEM;
+
+	for (i = 0; i < len; i++) {
+		ret = of_property_read_string_index(dwc3, "phy-names", i, &name);
+		if (ret)
+			return ret;
+
+		if (!strncmp(name, "usb3-", 5) &&
+		    !has_driver_for_node(of_find_node_by_phandle(NULL, be32_to_cpu(phandles[i]))))
+			continue;
+
+		if (names_len + strlen(name) + 1 > names_size)
+			return -E2BIG;
+
+		new_phys[count++] = phandles[i];
+		strcpy(new_names + names_len, name);
+		names_len += strlen(name) + 1;
+	}
+
+	if (count == len)
+		return 0;
+
+	debug("Applying USB high-speed fixup to multiport %s\n", dwc3->name);
+
+	ret = of_write_prop(dwc3, "phys", count * sizeof(*new_phys), new_phys);
+	if (ret)
+		return ret;
+
+	ret = of_write_prop(dwc3, "phy-names", names_len, new_names);
+	if (ret)
+		return ret;
+
+	ret = of_write_prop(glue_np, "qcom,select-utmi-as-pipe-clk", 0, NULL);
+	if (ret)
+		return ret;
+
+	return of_write_prop(dwc3, "maximum-speed", strlen("high-speed") + 1, "high-speed");
+}
+
 static int fixup_qcom_dwc3(struct device_node *root, struct device_node *glue_np, bool flat)
 {
 	struct device_node *dwc3, *ssphy_np;
@@ -144,6 +212,11 @@ static int fixup_qcom_dwc3(struct device_node *root, struct device_node *glue_np
 		debug("Only one phy, not a superspeed controller\n");
 		return 0;
 	}
+
+	/* Multiport controllers name their PHYs "usb2-N" and "usb3-N" */
+	if (!of_property_read_string_index(dwc3, "phy-names", 0, &second_phy_name) &&
+	    !strncmp(second_phy_name, "usb2-", 5) && isdigit(second_phy_name[5]))
+		return fixup_qcom_dwc3_mp(glue_np, dwc3);
 
 	/* Figure out if the superspeed phy is present */
 	ret = of_property_read_string_index(dwc3, "phy-names", 1, &second_phy_name);
