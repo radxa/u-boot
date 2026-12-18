@@ -416,6 +416,7 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
 	int vreg, ret;
+	ofnode port;
 
 	priv->dw.dbi_base = dev_read_addr_name_ptr(dev, "dbi");
 	if (!priv->dw.dbi_base)
@@ -435,8 +436,17 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 
 	dev_dbg(dev, "PARF address is 0x%p\n", priv->parf);
 
+	/*
+	 * Newer device trees describe PERST# and the PHY in the root port
+	 * node rather than in the controller node.
+	 */
+	port = dev_read_first_subnode(dev);
+
 	ret = gpio_request_by_name(dev, "perst-gpios", 0,
 				   &priv->rst_gpio, GPIOD_IS_OUT);
+	if (ret && ofnode_valid(port))
+		ret = gpio_request_by_name_nodev(port, "reset-gpios", 0,
+						 &priv->rst_gpio, GPIOD_IS_OUT);
 	if (ret) {
 		dev_err(dev, "failed to find reset-gpios property\n");
 		return ret;
@@ -455,6 +465,8 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 	}
 
 	ret = generic_phy_get_by_index(dev, 0, &priv->phy);
+	if (ret && ofnode_valid(port))
+		ret = generic_phy_get_by_index_nodev(port, 0, &priv->phy);
 	if (ret) {
 		dev_err(dev, "failed to get pcie phy (%d)\n", ret);
 		return ret;
@@ -462,7 +474,7 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 
 	for (vreg = 0; vreg < NUM_SUPPLIES; ++vreg) {
 		ret = device_get_supply_regulator(dev, qcom_pcie_vregs[vreg], &priv->vregs[vreg]);
-		if (ret)
+		if (ret && ret != -ENOENT)
 			dev_warn(dev, "failed to get regulator %d (%d)\n", vreg, ret);
 	}
 
