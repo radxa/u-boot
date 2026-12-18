@@ -536,6 +536,37 @@ static void ufs_qcom_dev_ref_clk_ctrl(struct ufs_hba *hba, bool enable)
 	}
 }
 
+/*
+ * Like Linux, run every clock which has a rate in the legacy freq-table-hz
+ * property at its maximum. Previous boot stages may have left the source
+ * clocks (most importantly the AXI clock) at a rate that is far too slow for
+ * the high speed gears. core_clk_unipro is handled separately since the
+ * UniPro timing attributes depend on it.
+ */
+static void ufs_qcom_set_max_clk_rates(struct udevice *dev)
+{
+	ofnode node = dev_ofnode(dev);
+	const char *name;
+	struct clk clk;
+	u32 max_freq;
+	long rate;
+	int i;
+
+	for (i = 0; !ofnode_read_string_index(node, "clock-names", i, &name); i++) {
+		if (!strcmp(name, "core_clk_unipro"))
+			continue;
+		if (ofnode_read_u32_index(node, "freq-table-hz", i * 2 + 1, &max_freq) ||
+		    !max_freq)
+			continue;
+		if (clk_get_by_index(dev, i, &clk))
+			continue;
+		rate = clk_set_rate(&clk, max_freq);
+		if (rate < 0)
+			dev_warn(dev, "Failed to set %s rate to %u Hz: %ld\n",
+				 name, max_freq, rate);
+	}
+}
+
 /**
  * ufs_qcom_init - bind phy with controller
  * @hba: host controller instance
@@ -571,6 +602,9 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		dev_err(dev, "Failed to set core_clk_unipro rate to %u Hz: %ld\n",
 			max_freq, rate);
 	}
+
+	/* Run the remaining clocks at the maximum rate from the device tree */
+	ufs_qcom_set_max_clk_rates(dev);
 
 	/* Get all clocks */
 	err = clk_get_bulk(dev, &priv->clks);
