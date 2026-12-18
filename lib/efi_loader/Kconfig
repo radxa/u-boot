@@ -161,6 +161,16 @@ config EFI_MM_COMM_TEE
 	  MM buffer. The data is copied by u-boot to the shared buffer before issuing
 	  the door bell event.
 
+config EFI_VARIABLE_QCOM_STORE
+	bool "UEFI variables via the Qualcomm uefisecapp trusted application"
+	depends on QCOM_UEFISECAPP
+	help
+	  Dispatch all UEFI variable operations to uefisecapp, the trusted
+	  application which implements the variable services of Qualcomm's
+	  own firmware. It authenticates and stores the variables itself, so
+	  they are shared with the vendor firmware and with operating systems
+	  which talk to the application at runtime.
+
 config EFI_VARIABLE_NO_STORE
 	bool "Don't persist non-volatile UEFI variables"
 	help

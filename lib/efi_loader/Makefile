@@ -51,6 +51,8 @@ obj-y += efi_var_common.o
 obj-y += efi_var_mem.o
 ifeq ($(CONFIG_EFI_MM_COMM_TEE),y)
 obj-y += efi_variable_tee.o
+else ifeq ($(CONFIG_EFI_VARIABLE_QCOM_STORE),y)
+obj-y += efi_variable_qcom.o
 else
 obj-y += efi_variable.o
 obj-$(CONFIG_EFI_VARIABLE_FILE_STORE) += efi_var_file.o
