@@ -6,6 +6,7 @@
  * Based on Linux driver
  */
 
+#include <clk.h>
 #include <dm.h>
 #include <dm/device_compat.h>
 #include <dm/devres.h>
@@ -13,6 +14,7 @@
 #include <generic-phy.h>
 #include <malloc.h>
 #include <reset.h>
+#include <power/regulator.h>
 
 #include <asm/io.h>
 #include <linux/bitops.h>
@@ -58,9 +60,15 @@
 #define REFCLK_SEL_MASK GENMASK(1, 0)
 #define REFCLK_SEL_DEFAULT (0x2 << 0)
 
+static const char * const qcom_snps_hsphy_vreg_names[] = {
+	"vdda-pll-supply", "vdda18-supply", "vdda33-supply",
+};
+
 struct qcom_snps_hsphy {
 	void __iomem *base;
 	struct reset_ctl_bulk resets;
+	struct clk_bulk clks;
+	struct udevice *vregs[ARRAY_SIZE(qcom_snps_hsphy_vreg_names)];
 };
 
 /*
@@ -138,7 +146,18 @@ static int qcom_snps_hsphy_usb_init(struct phy *phy)
 static int qcom_snps_hsphy_power_on(struct phy *phy)
 {
 	struct qcom_snps_hsphy *priv = dev_get_priv(phy->dev);
-	int ret;
+	int ret, i;
+
+	for (i = 0; i < ARRAY_SIZE(priv->vregs); i++) {
+		ret = regulator_set_enable_if_allowed(priv->vregs[i], true);
+		if (ret && ret != -ENOSYS)
+			dev_warn(phy->dev, "failed to enable %s: %d\n",
+				 qcom_snps_hsphy_vreg_names[i], ret);
+	}
+
+	ret = clk_enable_bulk(&priv->clks);
+	if (ret)
+		return ret;
 
 	ret = reset_deassert_bulk(&priv->resets);
 	if (ret)
@@ -163,7 +182,7 @@ static int qcom_snps_hsphy_power_off(struct phy *phy)
 static int qcom_snps_hsphy_phy_probe(struct udevice *dev)
 {
 	struct qcom_snps_hsphy *priv = dev_get_priv(dev);
-	int ret;
+	int ret, i;
 
 	priv->base = dev_read_addr_ptr(dev);
 	if (!priv->base)
@@ -176,6 +195,20 @@ static int qcom_snps_hsphy_phy_probe(struct udevice *dev)
 	}
 
 	reset_assert_bulk(&priv->resets);
+
+	/*
+	 * The reference clock and the supplies are optional: older device
+	 * trees don't describe them and rely on the previous boot stage.
+	 */
+	ret = clk_get_bulk(dev, &priv->clks);
+	if (ret && ret != -ENOENT && ret != -ENOSYS) {
+		printf("failed to get clocks, ret = %d\n", ret);
+		return ret;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(priv->vregs); i++)
+		device_get_supply_regulator(dev, qcom_snps_hsphy_vreg_names[i],
+					    &priv->vregs[i]);
 
 	return 0;
 }
