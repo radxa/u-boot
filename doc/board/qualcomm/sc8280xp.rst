@@ -1,0 +1,77 @@
+.. SPDX-License-Identifier: GPL-2.0+
+
+Qualcomm SC8280XP (replacing XBL Core)
+======================================
+
+On SC8280XP boards U-Boot can take the place of XBL Core, the UEFI
+implementation of the vendor firmware. XBL Loader (which sets up the PMICs,
+DRAM and loads TrustZone, the hypervisor and the other firmware images) stays
+in place and starts U-Boot at EL1 instead of the vendor UEFI.
+
+Unlike on newer platforms, XBL Core is not a partition of its own here. It is
+one of the segments of ``xbl.elf``, so U-Boot has to be spliced into that
+image.
+
+.. warning::
+
+   The modified ``xbl.elf`` carries a stale signature and only boots on
+   devices with secure boot disabled. Keep a copy of the original image and
+   make sure EDL mode is reachable before flashing.
+
+Supported boards
+----------------
+
+- Radxa Dragon Q8B (``sc8280xp-radxa-dragon-q8b``)
+
+Building
+--------
+
+.. code-block:: bash
+
+  $ export CROSS_COMPILE=<aarch64 toolchain prefix>
+  $ make O=.output qcom_sc8280xp_defconfig
+  $ make O=.output -j$(nproc)
+
+Then replace the XBL Core segment of the ``xbl.elf`` the board currently
+runs (it can be read back from the ``XBL`` partition) with ``u-boot.bin``:
+
+.. code-block:: bash
+
+  $ tools/qcom/mkxbl/mkxbl.py xbl.elf .output/u-boot.bin xbl-u-boot.elf
+
+Flashing
+--------
+
+Write the result to the ``XBL`` partition, for example in EDL mode with the
+firehose programmer of the board:
+
+.. code-block:: bash
+
+  $ edl-ng --loader prog_firehose_ddr.elf --memory Spinor write-part XBL xbl-u-boot.elf
+
+Writing the original ``xbl.elf`` back the same way restores the vendor
+firmware.
+
+What U-Boot takes over from XBL Core
+------------------------------------
+
+A few things the vendor UEFI does on behalf of the operating system have to
+be done by U-Boot now:
+
+- PCIe DMA goes through an SMMUv3 which the hypervisor only exposes through
+  secure monitor calls. All its streams are put into stage 1 bypass during
+  boot.
+- The QUP firmware is handed to TrustZone through the peripheral
+  authentication service, which programs the serial engines assigned to it
+  and unlocks the others.
+- The boot SPI NOR flash is owned by TrustZone. It is accessed through the
+  TrustZone storage service and shows up as block interface ``tzflash``.
+- UEFI variables (and with ``CONFIG_ENV_IS_IN_EFIVAR`` the environment) are
+  kept by the ``uefisecapp`` trusted application, which U-Boot starts from
+  the ``TZAPPS`` partition. The store is shared with the vendor firmware.
+
+Limitations
+-----------
+
+- USB works at high-speed only, there are no drivers for the SuperSpeed PHYs.
+- No Ethernet, display or audio support.
