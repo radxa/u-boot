@@ -40,6 +40,16 @@ CONFIG_QCOM_GENI_MINICORE=y
 CONFIG_TEE=y
 CONFIG_OPTEE=y
 
+# Speed up early boot: skip the pre-relocation DM scan and use the GENI
+# debug UART for pre-console output. The UART runs at 7.3728 MHz, but QUP
+# v2.5+ uses 16x oversampling while the debug UART divider assumes 32x, so
+# 14745600 yields CLK_DIV=4.
+CONFIG_SKIP_EARLY_DM=y
+CONFIG_DEBUG_UART=y
+CONFIG_DEBUG_UART_MSM_GENI=y
+CONFIG_DEBUG_UART_BASE=0x884000
+CONFIG_DEBUG_UART_CLOCK=14745600
+
 # PCIe + NVMe
 CONFIG_PCI=y
 CONFIG_PCIE_DW_QCOM=y
