@@ -154,9 +154,11 @@ static void qcom_parse_memory_dt(const fdt64_t *fdt, int *banks, phys_addr_t *ra
 	int memsize;
 	int i, j;
 
+	*banks = 0;
 	*ram_end = 0;
 
-	offset = fdt_path_offset(fdt, "/memory");
+	offset = fdt_node_offset_by_prop_value(fdt, -1, "device_type", "memory",
+					       sizeof("memory"));
 	if (offset < 0)
 		return;
 
@@ -181,38 +183,36 @@ static void qcom_parse_memory_dt(const fdt64_t *fdt, int *banks, phys_addr_t *ra
 		}
 		*ram_end = max(*ram_end, prevbl_ddr_banks[j].start + prevbl_ddr_banks[j].size);
 	}
+
+	*banks = j;
 }
 
 /**
- * The generic memory parsing code in U-Boot lacks a few things that we
- * need on Qualcomm:
+ * Parse the memory map for Qualcomm platforms.
  *
- * 1. It sets gd->ram_size and gd->ram_base to represent a single memory block
- * 2. setup_dest_addr() later relocates U-Boot to ram_base + ram_size, the end
- *    of that first memory block.
- *
- * This results in all memory beyond U-Boot being unusable in Linux when booting
- * with EFI.
- *
- * Since the ranges in the memory node may be out of order, the only way for us
- * to correctly determine the relocation address for U-Boot is to parse all
- * memory regions and find the highest valid address.
+ * The memory banks are not necessarily contiguous and may be out of order in
+ * the /memory node, so parse all regions, sort them and populate both
+ * gd->ram_base and gd->ram_size from the actual banks. The latter is the total
+ * amount of RAM rather than the address span, which may include holes (for
+ * example memory above the 32-bit boundary). Relocation to the topmost bank is
+ * handled separately by board_get_usable_ram_top().
  *
  * We can't use fdtdec_setup_memory_banksize() since it stores the result in
  * gd->bd, which is not yet allocated.
  *
- * @fdt: FDT blob to parse /memory node from
+ * @fdt: FDT blob to parse the memory node from
  * @fdt_is_internal: is the FDT one embedded into U-Boot or was it provided by a prior
  *		     bootloader stage? This determined if we should try to rely on SMEM
  *		     (internal FDT) or error. We currently assume that if we are passed
  *		     an external FDT then it already has the memory map populated.
  *
- * Return: 0 on success or -ENODATA if /memory node is missing or incomplete
+ * Return: 0 on success or -ENODATA if the memory node is missing or incomplete
  */
 int qcom_parse_memory(const void *fdt, bool fdt_is_internal)
 {
 	phys_addr_t ram_end = 0;
-	int banks;
+	phys_size_t ram_size = 0;
+	int banks, i;
 
 	qcom_memmap_source = fdt_is_internal ? QCOM_MEMMAP_SOURCE_INTERNAL_FDT
 					     : QCOM_MEMMAP_SOURCE_EXTERNAL_FDT;
@@ -233,8 +233,11 @@ int qcom_parse_memory(const void *fdt, bool fdt_is_internal)
 	/* Sort our RAM banks -_- */
 	qsort(prevbl_ddr_banks, banks, sizeof(prevbl_ddr_banks[0]), ddr_bank_cmp);
 
+	for (i = 0; i < banks; i++)
+		ram_size += prevbl_ddr_banks[i].size;
+
 	gd->ram_base = prevbl_ddr_banks[0].start;
-	gd->ram_size = ram_end - gd->ram_base;
+	gd->ram_size = ram_size;
 
 	return 0;
 }

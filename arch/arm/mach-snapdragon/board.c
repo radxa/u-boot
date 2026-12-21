@@ -141,6 +141,26 @@ int board_fdt_blob_setup(void **fdtp)
 }
 
 /*
+ * Memory banks may be non-contiguous, so relocate U-Boot to the end of the
+ * highest bank rather than assuming ram_base + ram_size is the top of RAM.
+ * dram_init_banksize() has already populated gd->dram[] at this point.
+ */
+phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+{
+	phys_addr_t ram_top = 0;
+	int i;
+
+	for (i = 0; i < CONFIG_NR_DRAM_BANKS && gd->dram[i].size; i++) {
+		phys_addr_t bank_end = gd->dram[i].start + gd->dram[i].size;
+
+		if (bank_end > ram_top)
+			ram_top = bank_end;
+	}
+
+	return ram_top;
+}
+
+/*
  * Some boards still need board specific init code, they can implement that by
  * overriding this function.
  *
