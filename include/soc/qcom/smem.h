@@ -9,6 +9,7 @@
 
 #if defined(CONFIG_QCOM_SMEM)
 int qcom_smem_init(void);
+int qcom_smem_init_region(phys_addr_t base, size_t len);
 int qcom_socinfo_init(void);
 
 bool qcom_smem_is_available(void);

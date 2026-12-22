@@ -1019,25 +1019,14 @@ int qcom_socinfo_init(void)
 
 int qcom_smem_init(void)
 {
-	struct smem_header *header;
-	int num_regions;
-	fdt_size_t reg_size = 0;
-	u32 phandle;
 	ofnode node, mem_node;
-	u32 version;
-	u32 size;
-	int ret;
-	int i;
+	u32 phandle;
 
-	if (dcache_status() && smem)
-		mmu_map_region(smem->regions[0].aux_base, smem->regions[0].size, false);
-
-	if (smem)
+	if (smem) {
+		if (dcache_status())
+			mmu_map_region(smem->regions[0].aux_base, smem->regions[0].size, false);
 		return 0;
-
-	smem = &__smem;
-
-	num_regions = 1;
+	}
 
 	node = ofnode_by_compatible(ofnode_root(), "qcom,smem");
 	if (!ofnode_valid(node))
@@ -1050,27 +1039,35 @@ int qcom_smem_init(void)
 		mem_node = node;
 	}
 
-	smem->num_regions = num_regions;
+	return qcom_smem_init_region(ofnode_get_addr(mem_node), ofnode_get_size(mem_node));
+}
 
-	smem->regions[0].aux_base = ofnode_get_addr(mem_node);
-	reg_size = ofnode_get_size(mem_node);
-	if (smem->regions[0].aux_base == FDT_ADDR_T_NONE) {
-		log_err("Failed to get base address\n");
+/* Some platforms need socinfo to select the control FDT itself. */
+int qcom_smem_init_region(phys_addr_t base, size_t len)
+{
+	struct qcom_smem *ctx = &__smem;
+	struct smem_header *header;
+	u32 version;
+	u32 size;
+	int ret;
+
+	if (smem)
+		return -EALREADY;
+
+	if (base == FDT_ADDR_T_NONE || len == FDT_SIZE_T_NONE || len < SZ_4K)
 		return -EINVAL;
-	}
-	smem->regions[0].size = reg_size;
 
-	ret = qcom_smem_map_toc(smem, &smem->regions[0]);
+	ctx->num_regions = 1;
+	ctx->regions[0].aux_base = base;
+	ctx->regions[0].size = len;
+
+	ret = qcom_smem_map_toc(ctx, &ctx->regions[0]);
 	if (ret) {
 		log_err("Failed to map toc\n");
 		return ret;
 	}
 
-	for (i = 1; i < num_regions; i++) {
-		smem->regions[i].virt_base = (void *)smem->regions[i].aux_base;
-	}
-
-	header = smem->regions[0].virt_base;
+	header = ctx->regions[0].virt_base;
 	if (le32_to_cpu(header->initialized) != 1 ||
 	    le32_to_cpu(header->reserved)) {
 		log_err("SMEM is not initialized by SBL\n");
@@ -1079,17 +1076,17 @@ int qcom_smem_init(void)
 
 	size = readl_relaxed(&header->available) + readl_relaxed(&header->free_offset);
 
-	version = qcom_smem_get_sbl_version(smem);
+	version = qcom_smem_get_sbl_version(ctx);
 	switch (version >> 16) {
 	case SMEM_GLOBAL_PART_VERSION:
-		ret = qcom_smem_set_global_partition(smem);
+		ret = qcom_smem_set_global_partition(ctx);
 		if (ret < 0)
 			return ret;
-		smem->item_count = qcom_smem_get_item_count(smem);
+		ctx->item_count = qcom_smem_get_item_count(ctx);
 		break;
 	case SMEM_GLOBAL_HEAP_VERSION:
-		qcom_smem_map_global(smem, size);
-		smem->item_count = SMEM_ITEM_COUNT;
+		qcom_smem_map_global(ctx, size);
+		ctx->item_count = SMEM_ITEM_COUNT;
 		break;
 	default:
 		log_err("Unsupported SMEM version 0x%x\n", version);
@@ -1097,11 +1094,12 @@ int qcom_smem_init(void)
 	}
 
 	BUILD_BUG_ON(SMEM_HOST_APPS >= SMEM_HOST_COUNT);
-	ret = qcom_smem_enumerate_partitions(smem, SMEM_HOST_APPS);
+	ret = qcom_smem_enumerate_partitions(ctx, SMEM_HOST_APPS);
 	if (ret < 0 && ret != -ENOENT) {
 		log_err("Failed to enumerate partitions\n");
 		return ret;
 	}
 
+	smem = ctx;
 	return 0;
 }
