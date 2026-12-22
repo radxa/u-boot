@@ -46,6 +46,7 @@ static void show_psci_version(void)
 	      PSCI_VERSION_MAJOR(res.a0),
 	      PSCI_VERSION_MINOR(res.a0));
 }
+#endif
 
 /**
  * Most MSM8916 devices in the wild shipped without PSCI support, but the
@@ -73,7 +74,6 @@ static void qcom_psci_fixup(void *fdt)
 	if (ret)
 		log_err("Failed to delete /psci node: %d\n", ret);
 }
-#endif
 
 /* We support booting U-Boot with an internal DT when running as a first-stage bootloader
  * or for supporting quirky devices where it's easier to leave the downstream DT in place
@@ -84,6 +84,12 @@ int board_fdt_blob_setup(void **fdtp)
 	struct fdt_header *external_fdt, *internal_fdt;
 	bool internal_valid, external_valid;
 	int ret = -ENODATA;
+
+	/* The FIT is a container. Parse DRAM only after selecting a board. */
+	if (IS_ENABLED(CONFIG_MULTI_DTB_FIT)) {
+		qcom_boot_source = QCOM_BOOT_SOURCE_XBL;
+		return -EEXIST;
+	}
 
 	internal_fdt = (struct fdt_header *)*fdtp;
 	external_fdt = (struct fdt_header *)get_prev_bl_fdt_addr();
@@ -133,11 +139,26 @@ int board_fdt_blob_setup(void **fdtp)
 		ret = 0;
 	}
 
-#if CONFIG_IS_ENABLED(SYSRESET_PSCI)
-	qcom_psci_fixup(*fdtp);
-#endif
-
 	return ret;
+}
+
+/* This runs before DM, with the selected flat device tree. */
+int fdtdec_board_setup(const void *blob)
+{
+	int ret;
+
+	if (IS_ENABLED(CONFIG_MULTI_DTB_FIT)) {
+		if (!gd_multi_dtb_fit())
+			return -EINVAL;
+		ret = qcom_parse_memory(blob, true);
+		if (ret)
+			return ret;
+	}
+
+	if (IS_ENABLED(CONFIG_SYSRESET_PSCI))
+		qcom_psci_fixup((void *)blob);
+
+	return 0;
 }
 
 /*
