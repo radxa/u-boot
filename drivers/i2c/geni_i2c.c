@@ -15,6 +15,8 @@
 #include <linux/errno.h>
 #include <linux/err.h>
 #include <linux/bitops.h>
+#include <linux/iopoll.h>
+#include <linux/time.h>
 #include <asm/io.h>
 #include <i2c.h>
 #include <fdtdec.h>
@@ -160,7 +162,6 @@ static int geni_i2c_fifo_tx_fill(struct geni_i2c_priv *geni, struct i2c_msg *msg
 			      M_GP_IRQ_3_EN |
 			      M_GP_IRQ_4_EN)) {
 			writel(status, geni->base + SE_GENI_M_IRQ_CLEAR);
-			writel(0, geni->base + SE_GENI_TX_WATERMARK_REG);
 			return -EREMOTEIO;
 		}
 
@@ -262,10 +263,30 @@ static int geni_i2c_xfer_rx(struct geni_i2c_priv *geni, struct i2c_msg *msg, u32
 	return geni_i2c_fifo_rx_drain(geni, msg);
 }
 
+static void geni_i2c_abort(struct udevice *bus)
+{
+	struct geni_i2c_priv *geni = dev_get_priv(bus);
+	u32 status;
+	int ret;
+
+	writel(0, geni->base + SE_GENI_TX_WATERMARK_REG);
+
+	/* A failed command may already have completed, e.g. after a NACK. */
+	if (readl(geni->base + SE_GENI_STATUS) & M_GENI_CMD_ACTIVE) {
+		writel(M_GENI_CMD_ABORT, geni->base + SE_GENI_M_CMD_CTRL_REG);
+		ret = readl_poll_timeout(geni->base + SE_GENI_M_IRQ_STATUS, status,
+					 status & M_CMD_ABORT_EN, I2C_TIMEOUT_MS * USEC_PER_MSEC);
+		if (ret)
+			dev_dbg(bus, "Command abort timed out\n");
+	}
+
+	writel(0xffffffff, geni->base + SE_GENI_M_IRQ_CLEAR);
+}
+
 static int geni_i2c_xfer(struct udevice *bus, struct i2c_msg msgs[], int num)
 {
 	struct geni_i2c_priv *geni = dev_get_priv(bus);
-	int i, ret = 0;
+	int i, ret;
 
 	qcom_geni_i2c_conf(geni);
 
@@ -280,25 +301,10 @@ static int geni_i2c_xfer(struct udevice *bus, struct i2c_msg msgs[], int num)
 		else
 			ret = geni_i2c_xfer_tx(geni, msg, m_param);
 
-		if (ret)
-			break;
-	}
-
-	if (ret) {
-		if (ret == -ETIMEDOUT || ret == -EREMOTEIO) {
-			u32 status;
-
-			writel(M_GENI_CMD_ABORT, geni->base + SE_GENI_M_CMD_CTRL_REG);
-
-			/* Wait until Abort has finished */
-			do {
-				status = readl(geni->base + SE_GENI_M_IRQ_STATUS);
-			} while ((status & M_CMD_ABORT_EN) == 0);
-
-			writel(status, geni->base + SE_GENI_M_IRQ_STATUS);
+		if (ret) {
+			geni_i2c_abort(bus);
+			return ret;
 		}
-
-		return ret;
 	}
 
 	return 0;
