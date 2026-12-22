@@ -1,0 +1,10 @@
+config VIDEO_QCOM
+	bool "Qualcomm Display Processing Unit"
+	depends on ARCH_SNAPDRAGON && CLK_QCOM_SC8280XP && INTERCONNECT_QCOM_SC8280XP
+	depends on POWER_DOMAIN && LMB
+	select DISPLAY
+	select VIDEO_BPP32
+	select CLK_QCOM_DISPCC_SC8280XP
+	help
+	  Provide a boot console using a single linear RGB plane on the
+	  primary SC8280XP display subsystem. Enable an output driver too.
