@@ -1330,6 +1330,7 @@ NETWORK
 M:	Jerome Forissier <jerome.forissier@arm.com>
 S:	Maintained
 T:	git https://git.u-boot-project.org/u-boot/custodians/u-boot-net.git
+F:	drivers/gpio/gpio-tc956x.c
 F:	drivers/net/
 F:	include/net.h
 F:	net/

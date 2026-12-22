@@ -478,6 +478,13 @@ config XILINX_GPIO
 	help
 	  This config enable the Xilinx GPIO driver for Microblaze.
 
+config GPIO_TC956X
+	bool
+	depends on DM_GPIO && PCI
+	help
+	  Support the GPIO bank provided by the first PCI function of
+	  the Toshiba TC956x Ethernet controller.
+
 config TEGRA_GPIO
 	bool "Tegra20..210 GPIO driver"
 	depends on DM_GPIO && ARCH_TEGRA

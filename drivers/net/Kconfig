@@ -208,6 +208,17 @@ config DWC_ETH_XGMAC_SOCFPGA
 	  The Synopsys Designware Ethernet XGMAC IP block with specific
 	  configuration used in Intel SoC FPGA chip.
 
+config DWC_ETH_XGMAC_TC956X
+	bool "Toshiba TC956x PCIe Ethernet support"
+	depends on PCI && DM_GPIO && DMA_ADDR_T_64BIT
+	select DWC_ETH_XGMAC
+	select DM_ETH_PHY
+	select GPIO_TC956X
+	help
+	  Support the two Synopsys XGMACs behind the Toshiba TC9563
+	  PCIe switch. The external PHY uses SGMII up to 1 Gbit/s and
+	  2500BASE-X at 2.5 Gbit/s.
+
 config DRIVER_DM9000
 	bool "Davicom DM9000 controller driver"
 	help
