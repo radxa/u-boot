@@ -266,7 +266,6 @@ struct xgmac_ops {
 struct xgmac_priv {
 	struct udevice *dev;
 	const struct xgmac_config *config;
-	fdt_addr_t regs;
 	struct xgmac_mac_regs *mac_regs;
 	struct xgmac_mtl_regs *mtl_regs;
 	struct xgmac_dma_regs *dma_regs;
@@ -298,4 +297,7 @@ void xgmac_inval_buffer_generic(void *buf, size_t size);
 void xgmac_flush_buffer_generic(void *buf, size_t size);
 int xgmac_null_ops(struct udevice *dev);
 
-extern struct xgmac_config xgmac_socfpga_config;
+int xgmac_probe(struct udevice *dev, void *regs,
+		const struct xgmac_config *config);
+int xgmac_remove(struct udevice *dev);
+extern const struct eth_ops xgmac_ops;

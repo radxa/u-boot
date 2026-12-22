@@ -238,7 +238,7 @@ static struct xgmac_ops xgmac_socfpga_ops = {
 	.xgmac_get_enetaddr = xgmac_get_enetaddr_socfpga,
 };
 
-struct xgmac_config __maybe_unused xgmac_socfpga_config = {
+static const struct xgmac_config xgmac_socfpga_config = {
 	.reg_access_always_ok = false,
 	.swr_wait = 50,
 	.config_mac = XGMAC_MAC_RXQ_CTRL0_RXQ0EN_ENABLED_DCB,
@@ -246,4 +246,30 @@ struct xgmac_config __maybe_unused xgmac_socfpga_config = {
 	.axi_bus_width = XGMAC_AXI_WIDTH_64,
 	.interface = dev_read_phy_mode,
 	.ops = &xgmac_socfpga_ops
+};
+
+static int xgmac_socfpga_probe(struct udevice *dev)
+{
+	void *regs = dev_read_addr_ptr(dev);
+
+	if (!regs)
+		return -ENODEV;
+
+	return xgmac_probe(dev, regs, &xgmac_socfpga_config);
+}
+
+static const struct udevice_id xgmac_ids[] = {
+	{ .compatible = "intel,socfpga-dwxgmac" },
+	{ }
+};
+
+U_BOOT_DRIVER(dwc_eth_xgmac) = {
+	.name = "eth_xgmac",
+	.id = UCLASS_ETH,
+	.of_match = of_match_ptr(xgmac_ids),
+	.probe = xgmac_socfpga_probe,
+	.remove = xgmac_remove,
+	.ops = &xgmac_ops,
+	.priv_auto = sizeof(struct xgmac_priv),
+	.plat_auto = sizeof(struct eth_pdata),
 };

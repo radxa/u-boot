@@ -5,25 +5,7 @@
  * Portions based on U-Boot's dwc_eth_qos.c.
  */
 
-/*
- * This driver supports the Synopsys Designware Ethernet XGMAC (10G Ethernet
- * MAC) IP block. The IP supports multiple options for bus type, clocking/
- * reset structure, and feature list.
- *
- * The driver is written such that generic core logic is kept separate from
- * configuration-specific logic. Code that interacts with configuration-
- * specific resources is split out into separate functions to avoid polluting
- * common code. If/when this driver is enhanced to support multiple
- * configurations, the core code should be adapted to call all configuration-
- * specific functions through function pointers, with the definition of those
- * function pointers being supplied by struct udevice_id xgmac_ids[]'s .data
- * field.
- *
- * This configuration uses an AXI master/DMA bus, an AHB slave/register bus,
- * contains the DMA, MTL, and MAC sub-blocks, and supports a single RGMII PHY.
- * This configuration also has SW control over all clock and reset signals to
- * the HW block.
- */
+/* Platform drivers supply the register base, configuration and resource ops. */
 
 #define LOG_CATEGORY UCLASS_ETH
 
@@ -1099,7 +1081,8 @@ __weak int board_interface_eth_init(struct udevice *dev,
 	return 0;
 }
 
-static int xgmac_probe(struct udevice *dev)
+int xgmac_probe(struct udevice *dev, void *regs,
+		const struct xgmac_config *config)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 	int ret;
@@ -1107,16 +1090,10 @@ static int xgmac_probe(struct udevice *dev)
 	debug("%s(dev=%p):\n", __func__, dev);
 
 	xgmac->dev = dev;
-	xgmac->config = (void *)dev_get_driver_data(dev);
-
-	xgmac->regs = dev_read_addr(dev);
-	if (xgmac->regs == FDT_ADDR_T_NONE) {
-		pr_err("%s dev_read_addr() failed\n", dev->name);
-		return -ENODEV;
-	}
-	xgmac->mac_regs = (void *)(xgmac->regs + XGMAC_MAC_REGS_BASE);
-	xgmac->mtl_regs = (void *)(xgmac->regs + XGMAC_MTL_REGS_BASE);
-	xgmac->dma_regs = (void *)(xgmac->regs + XGMAC_DMA_REGS_BASE);
+	xgmac->config = config;
+	xgmac->mac_regs = regs + XGMAC_MAC_REGS_BASE;
+	xgmac->mtl_regs = regs + XGMAC_MTL_REGS_BASE;
+	xgmac->dma_regs = regs + XGMAC_DMA_REGS_BASE;
 
 	xgmac->max_speed = dev_read_u32_default(dev, "max-speed", 0);
 
@@ -1155,7 +1132,7 @@ static int xgmac_probe(struct udevice *dev)
 		xgmac->mii->read = xgmac_mdio_read;
 		xgmac->mii->write = xgmac_mdio_write;
 		xgmac->mii->priv = xgmac;
-		strcpy(xgmac->mii->name, dev->name);
+		strlcpy(xgmac->mii->name, dev->name, MDIO_NAME_LEN);
 
 		ret = mdio_register(xgmac->mii);
 		if (ret < 0) {
@@ -1183,7 +1160,7 @@ err_remove_resources_core:
 	return ret;
 }
 
-static int xgmac_remove(struct udevice *dev)
+int xgmac_remove(struct udevice *dev)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 
@@ -1205,7 +1182,7 @@ int xgmac_null_ops(struct udevice *dev)
 	return 0;
 }
 
-static const struct eth_ops xgmac_ops = {
+const struct eth_ops xgmac_ops = {
 	.start = xgmac_start,
 	.stop = xgmac_stop,
 	.send = xgmac_send,
@@ -1213,23 +1190,4 @@ static const struct eth_ops xgmac_ops = {
 	.free_pkt = xgmac_free_pkt,
 	.write_hwaddr = xgmac_write_hwaddr,
 	.read_rom_hwaddr = xgmac_read_rom_hwaddr,
-};
-
-static const struct udevice_id xgmac_ids[] = {
-	{
-		.compatible = "intel,socfpga-dwxgmac",
-		.data = (ulong)&xgmac_socfpga_config
-	},
-	{ }
-};
-
-U_BOOT_DRIVER(dwc_eth_xgmac) = {
-	.name = "eth_xgmac",
-	.id = UCLASS_ETH,
-	.of_match = of_match_ptr(xgmac_ids),
-	.probe = xgmac_probe,
-	.remove = xgmac_remove,
-	.ops = &xgmac_ops,
-	.priv_auto = sizeof(struct xgmac_priv),
-	.plat_auto = sizeof(struct eth_pdata),
 };
