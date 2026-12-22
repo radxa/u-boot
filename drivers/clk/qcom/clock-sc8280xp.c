@@ -654,10 +654,12 @@ static const struct gate_clk sc8280xp_clks[] = {
 	GATE_CLK(GCC_DISP1_SF_AXI_CLK, 0xbb018, BIT(0)),
 	GATE_CLK(GCC_DISP1_THROTTLE_NRT_AXI_CLK, 0xbb024, BIT(0)),
 	GATE_CLK(GCC_DISP1_THROTTLE_RT_AXI_CLK, 0xbb020, BIT(0)),
+	GATE_CLK_POLLED(GCC_DISP_AHB_CLK, 0x27004, BIT(0), 0x27004),
 	GATE_CLK(GCC_DISP_HF_AXI_CLK, 0x27010, BIT(0)),
 	GATE_CLK(GCC_DISP_SF_AXI_CLK, 0x27018, BIT(0)),
 	GATE_CLK(GCC_DISP_THROTTLE_NRT_AXI_CLK, 0x27024, BIT(0)),
 	GATE_CLK(GCC_DISP_THROTTLE_RT_AXI_CLK, 0x27020, BIT(0)),
+	GATE_CLK_POLLED(GCC_DISP_XO_CLK, 0x27028, BIT(0), 0x27028),
 	GATE_CLK(GCC_EMAC0_AXI_CLK, 0xaa010, BIT(0)),
 	GATE_CLK(GCC_EMAC0_PTP_CLK, 0xaa01c, BIT(0)),
 	GATE_CLK(GCC_EMAC0_RGMII_CLK, 0xaa038, BIT(0)),
@@ -878,7 +880,14 @@ static const struct gate_clk sc8280xp_clks[] = {
 static int sc8280xp_enable(struct clk *clk)
 {
 	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
-	int i, j;
+	int i, j, ret;
+
+	/* The display clock controller also needs its always-on XO input. */
+	if (clk->id == GCC_DISP_AHB_CLK) {
+		ret = qcom_gate_clk_en(priv, GCC_DISP_XO_CLK);
+		if (ret)
+			return ret;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(sc8280xp_phy_muxes); i++) {
 		if (sc8280xp_phy_muxes[i].id != clk->id)

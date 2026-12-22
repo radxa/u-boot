@@ -272,6 +272,16 @@ static int msm_clk_enable(struct clk *clk)
 	return 0;
 }
 
+static int msm_clk_disable(struct clk *clk)
+{
+	struct msm_clk_data *data = (struct msm_clk_data *)dev_get_driver_data(clk->dev);
+
+	if (data->disable)
+		return data->disable(clk);
+
+	return -ENOSYS;
+}
+
 static void dump_gplls(struct udevice *dev, phys_addr_t base)
 {
 	struct msm_clk_data *data = (struct msm_clk_data *)dev_get_driver_data(dev);
@@ -391,6 +401,7 @@ static struct clk_ops msm_clk_ops = {
 	.set_rate = msm_clk_set_rate,
 	.get_rate = msm_clk_get_rate,
 	.enable = msm_clk_enable,
+	.disable = msm_clk_disable,
 #if IS_ENABLED(CONFIG_CMD_CLK)
 	.dump = msm_dump_clks,
 #endif
