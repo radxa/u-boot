@@ -81,6 +81,8 @@ static int sysinfo_plat_get_str(struct udevice *dev, int id,
 
 	switch (id) {
 	case SYSID_SM_PROCESSOR_MANUFACT:
+		if (!priv->t4)
+			return -ENOSYS;
 		str = priv->t4->manufacturer;
 		break;
 	default:
@@ -130,6 +132,16 @@ static int sysinfo_plat_get_int(struct udevice *dev, int id, int *val)
 		return -ENOSYS;
 	}
 
+	if (id == SYSID_SM_CACHE_LEVEL) {
+		if (!priv->cache_level)
+			return -ENOSYS;
+		*val = priv->cache_level - 1;
+		return 0;
+	}
+
+	if (!priv->t4)
+		return -ENOSYS;
+
 	switch (id) {
 	case SYSID_SM_PROCESSOR_CORE_CNT:
 		*val = priv->t4->core_count;
@@ -139,11 +151,6 @@ static int sysinfo_plat_get_int(struct udevice *dev, int id, int *val)
 		break;
 	case SYSID_SM_PROCESSOR_CHARA:
 		*val = priv->t4->characteristics;
-		break;
-	case SYSID_SM_CACHE_LEVEL:
-		if (!priv->cache_level)	/* No cache detected */
-			return -ENOSYS;
-		*val = priv->cache_level - 1;
 		break;
 	default:
 		return -ENOSYS;
@@ -159,6 +166,8 @@ static int sysinfo_plat_get_data(struct udevice *dev, int id, void **buf,
 
 	switch (id) {
 	case SYSID_SM_PROCESSOR_ID:
+		if (!priv->t4)
+			return -ENOSYS;
 		*buf = priv->t4->id;
 		*size = sizeof(priv->t4->id);
 		break;
