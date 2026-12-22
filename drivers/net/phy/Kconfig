@@ -265,6 +265,12 @@ config PHY_NXP_TJA11XX
 	help
 	  Currently supports the NXP TJA1100 and TJA1101 PHY.
 
+config PHY_QCA8081
+	bool "Qualcomm QCA8081 Ethernet PHY support"
+	help
+	  Support QCA8081 copper PHYs with an SGMII or 2500BASE-X host
+	  interface, including detection of the gigabit-only variant.
+
 config PHY_REALTEK
 	bool "Realtek Ethernet PHYs support"
 

@@ -1333,6 +1333,7 @@ T:	git https://git.u-boot-project.org/u-boot/custodians/u-boot-net.git
 F:	drivers/net/
 F:	include/net.h
 F:	net/
+F:	test/dm/qca8081.c
 
 NETWORK (LWIP)
 M:	Jerome Forissier <jerome.forissier@arm.com>
