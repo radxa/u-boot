@@ -362,7 +362,7 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	ret = clk_enable_bulk(&priv->clks);
 	if (ret) {
 		dev_err(dev, "failed to enable clocks (%d)\n", ret);
-		goto err_power_off_phy;
+		goto err_exit_phy;
 	}
 
 	ret = reset_assert_bulk(&priv->rsts);
@@ -376,7 +376,7 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	ret = reset_deassert_bulk(&priv->rsts);
 	if (ret) {
 		dev_err(dev, "failed to deassert resets (%d)\n", ret);
-		goto err_power_off_phy;
+		goto err_disable_clks;
 	}
 
 	udelay(PERST_DELAY_US);
@@ -413,7 +413,7 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	ret = generic_phy_power_on(&priv->phy);
 	if (ret) {
 		dev_err(dev, "failed to power on phy (%d)\n", ret);
-		goto err_exit_phy;
+		goto err_assert_reset;
 	}
 
 	qcom_pcie_clear_aspm_l0s(priv);
@@ -426,21 +426,21 @@ static int qcom_pcie_init_port(struct udevice *dev)
 					   &priv->pwrseq);
 		if (ret) {
 			dev_err(dev, "Failed to power on PCIe device (%d)\n", ret);
-			goto err_deassert_bulk;
+			goto err_power_off_phy;
 		}
 	}
 
 	pci_pwrctrl_wait_for_perst(start);
 	ret = dm_gpio_set_value(&priv->rst_gpio, 0);
 	if (ret)
-		goto err_deassert_bulk;
+		goto err_power_off_phy;
 
 	udelay(PERST_DELAY_US);
 
 	if (priv->ops && priv->ops->config_sid) {
 		ret = priv->ops->config_sid(priv);
 		if (ret)
-			goto err_deassert_bulk;
+			goto err_power_off_phy;
 	}
 
 	qcom_pcie_configure(priv, opts.lanes ?: 2);
@@ -451,15 +451,16 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	if (!ret)
 		return 0;
 
-err_deassert_bulk:
+err_power_off_phy:
 	dm_gpio_set_value(&priv->rst_gpio, 1);
 	if (CONFIG_IS_ENABLED(PCI_PWRCTRL))
 		pci_pwrctrl_power_off(priv->pwrseq);
+	/* QMP still needs register access to stop the PCS and SerDes. */
+	generic_phy_power_off(&priv->phy);
+err_assert_reset:
 	reset_assert_bulk(&priv->rsts);
 err_disable_clks:
 	clk_disable_bulk(&priv->clks);
-err_power_off_phy:
-	generic_phy_power_off(&priv->phy);
 err_exit_phy:
 	generic_phy_exit(&priv->phy);
 
