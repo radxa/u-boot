@@ -4,6 +4,7 @@
 #include <dm.h>
 #include <generic-phy.h>
 #include <pci.h>
+#include <phy-pcie.h>
 #include <u-boot/crc.h>
 #include <power-domain.h>
 #include <reset.h>
@@ -275,7 +276,7 @@ static int qcom_pcie_config_sid_1_9_0(struct qcom_pcie *priv)
 	return 0;
 }
 
-static void qcom_pcie_configure(struct qcom_pcie *priv)
+static void qcom_pcie_configure(struct qcom_pcie *priv, u32 num_lanes)
 {
 	u32 val;
 
@@ -287,8 +288,7 @@ static void qcom_pcie_configure(struct qcom_pcie *priv)
 	val &= ~PORT_LINK_MODE_MASK;
 	writel(val, priv->dw.dbi_base + PCIE_PORT_LINK_CONTROL);
 
-	dw_pcie_link_set_max_link_width(&priv->dw,
-					dev_read_u32_default(priv->dw.dev, "num-lanes", 2));
+	dw_pcie_link_set_max_link_width(&priv->dw, num_lanes);
 
 	dw_pcie_dbi_write_enable(&priv->dw, false);
 }
@@ -296,6 +296,7 @@ static void qcom_pcie_configure(struct qcom_pcie *priv)
 static int qcom_pcie_init_port(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
+	struct phy_configure_opts_pcie opts;
 	int vreg, ret;
 	u32 val;
 
@@ -306,6 +307,15 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	if (ret) {
 		dev_err(dev, "failed to init phy (%d)\n", ret);
 		return ret;
+	}
+
+	opts.lanes = dev_read_u32_default(dev, "num-lanes", 0);
+	if (opts.lanes) {
+		ret = generic_phy_configure(&priv->phy, &opts);
+		if (ret) {
+			dev_err(dev, "failed to configure PCIe PHY (%d)\n", ret);
+			goto err_exit_phy;
+		}
 	}
 
 	udelay(PERST_DELAY_US);
@@ -386,7 +396,7 @@ static int qcom_pcie_init_port(struct udevice *dev)
 			goto err_deassert_bulk;
 	}
 
-	qcom_pcie_configure(priv);
+	qcom_pcie_configure(priv, opts.lanes ?: 2);
 
 	pcie_dw_setup_host(&priv->dw);
 
