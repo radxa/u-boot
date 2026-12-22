@@ -75,6 +75,9 @@ static int i2c_eeprom_std_write(struct udevice *dev, int offset,
 	struct i2c_eeprom *priv = dev_get_priv(dev);
 	int ret;
 
+	if (dev_read_bool(dev, "read-only"))
+		return -EROFS;
+
 	while (size > 0) {
 		int write_size = i2c_eeprom_len(offset, size, priv->pagesize);
 
@@ -286,6 +289,7 @@ static const struct udevice_id i2c_eeprom_std_ids[] = {
 	{ .compatible = "atmel,24c04", (ulong)&atmel24c04_data },
 	{ .compatible = "atmel,24c08", (ulong)&atmel24c08_data },
 	{ .compatible = "atmel,24c08a", (ulong)&atmel24c08a_data },
+	{ .compatible = "atmel,24c16", (ulong)&atmel24c16a_data },
 	{ .compatible = "atmel,24c16a", (ulong)&atmel24c16a_data },
 	{ .compatible = "atmel,24mac402", (ulong)&atmel24mac402_data },
 	{ .compatible = "atmel,24c32", (ulong)&atmel24c32_data },

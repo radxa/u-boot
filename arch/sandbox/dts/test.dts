@@ -1042,6 +1042,13 @@
 			};
 		};
 
+		eeprom@50 {
+			compatible = "atmel,24c16";
+			reg = <0x50>;
+			read-only;
+			sandbox,emul = <&emul_24c16>;
+		};
+
 		rtc_1: rtc@61 {
 			reg = <0x61>;
 			compatible = "sandbox-rtc";
@@ -1064,6 +1071,11 @@
 			};
 			emul_pmbus: emul-pmbus {
 				compatible = "sandbox,i2c-pmbus";
+			};
+			emul_24c16: emul-24c16 {
+				compatible = "sandbox,i2c-eeprom";
+				sandbox,filename = "24c16.bin";
+				sandbox,size = <2048>;
 			};
 		};
 

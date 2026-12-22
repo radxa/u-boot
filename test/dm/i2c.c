@@ -8,6 +8,7 @@
 #include <dm.h>
 #include <fdtdec.h>
 #include <i2c.h>
+#include <i2c_eeprom.h>
 #include <asm/state.h>
 #include <asm/test.h>
 #include <dm/device-internal.h>
@@ -56,6 +57,24 @@ static int dm_test_i2c_read_write(struct unit_test_state *uts)
 	return 0;
 }
 DM_TEST(dm_test_i2c_read_write, UTF_SCAN_PDATA | UTF_SCAN_FDT);
+
+static int dm_test_i2c_eeprom_read_only(struct unit_test_state *uts)
+{
+	struct udevice *dev;
+	u8 val = 0;
+
+	ut_assertok(i2c_get_chip_for_busnum(busnum, 0x50, 1, &dev));
+	ut_asserteq(UCLASS_I2C_EEPROM, device_get_uclass_id(dev));
+	ut_asserteq(2048, i2c_eeprom_size(dev));
+	ut_asserteq(1, i2c_get_chip_offset_len(dev));
+	ut_asserteq(7, i2c_get_chip_addr_offset_mask(dev));
+	ut_assertok(i2c_eeprom_read(dev, 0, &val, 1));
+	ut_asserteq(-EROFS, i2c_eeprom_write(dev, 0, &val, 1));
+
+	return 0;
+}
+
+DM_TEST(dm_test_i2c_eeprom_read_only, UTF_SCAN_PDATA | UTF_SCAN_FDT);
 
 static int dm_test_i2c_speed(struct unit_test_state *uts)
 {
