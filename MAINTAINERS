@@ -652,6 +652,8 @@ R:	Sumit Garg <sumit.garg@kernel.org>
 L:	u-boot-qcom@groups.io
 S:	Maintained
 T:	git https://git.u-boot-project.org/u-boot/custodians/u-boot-snapdragon.git
+F:	arch/arm/dts/sc8280xp-radxa-*
+F:	board/radxa/sc8280xp/
 F:	configs/qcm6490_defconfig
 F:	drivers/gpio/msm_gpio.c
 F:	drivers/mmc/msm_sdhci.c
