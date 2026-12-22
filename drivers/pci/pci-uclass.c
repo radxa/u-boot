@@ -113,12 +113,14 @@ int pci_get_ff(enum pci_size_t size)
 	}
 }
 
-static void pci_dev_find_ofnode(struct udevice *bus, phys_addr_t bdf,
-				ofnode *rnode)
+static ofnode pci_dev_find_ofnode(struct udevice *bus, pci_dev_t bdf)
 {
 	struct fdt_pci_addr addr;
 	ofnode node;
 	int ret;
+
+	if (!dev_has_ofnode(bus))
+		return ofnode_null();
 
 	dev_for_each_subnode(node, bus) {
 		ret = ofnode_read_pci_addr(node, FDT_PCI_SPACE_CONFIG, "reg",
@@ -126,13 +128,24 @@ static void pci_dev_find_ofnode(struct udevice *bus, phys_addr_t bdf,
 		if (ret)
 			continue;
 
-		if (PCI_MASK_BUS(addr.phys_hi) != PCI_MASK_BUS(bdf))
-			continue;
-
-		*rnode = node;
-		break;
+		if (PCI_MASK_BUS(addr.phys_hi) == PCI_MASK_BUS(bdf))
+			return node;
 	}
-};
+
+	return ofnode_null();
+}
+
+static bool pci_bridge_disabled(ofnode node)
+{
+	const char *type;
+
+	if (!ofnode_valid(node) || ofnode_is_enabled(node))
+		return false;
+
+	type = ofnode_read_string(node, "device_type");
+
+	return type && !strcmp(type, "pci");
+}
 
 int pci_bus_find_devfn(const struct udevice *bus, pci_dev_t find_devfn,
 		       struct udevice **devp)
@@ -799,17 +812,18 @@ static bool pci_need_device_pre_reloc(struct udevice *bus, uint vendor,
  *
  * @parent:	Parent bus
  * @find_id:	Specification of the driver to find
- * @bdf:	Bus/device/function addreess - see PCI_BDF()
+ * @bdf:	Bus/device/function address - see PCI_BDF()
+ * @node:	Optional device tree node for this function
  * @devp:	Returns a pointer to the device created
  * Return: 0 if OK, -EPERM if the device is not needed before relocation and
  *	   therefore was not created, other -ve value on error
  */
 static int pci_find_and_bind_driver(struct udevice *parent,
 				    struct pci_device_id *find_id,
-				    pci_dev_t bdf, struct udevice **devp)
+				    pci_dev_t bdf, ofnode node,
+				    struct udevice **devp)
 {
 	struct pci_driver_entry *start, *entry;
-	ofnode node = ofnode_null();
 	const char *drv;
 	int n_ents;
 	int ret;
@@ -820,10 +834,6 @@ static int pci_find_and_bind_driver(struct udevice *parent,
 
 	debug("%s: Searching for driver: vendor=%x, device=%x\n", __func__,
 	      find_id->vendor, find_id->device);
-
-	/* Determine optional OF node */
-	if (ofnode_valid(dev_ofnode(parent)))
-		pci_dev_find_ofnode(parent, bdf, &node);
 
 	if (ofnode_valid(node) && !ofnode_is_enabled(node)) {
 		debug("%s: Ignoring disabled device\n", __func__);
@@ -962,6 +972,7 @@ int pci_bind_bus_devices(struct udevice *bus)
 	     bdf += PCI_BDF(0, 0, 1)) {
 		struct pci_child_plat *pplat;
 		struct udevice *dev;
+		ofnode node;
 		ulong class;
 
 		if (!PCI_FUNC(bdf))
@@ -970,6 +981,15 @@ int pci_bind_bus_devices(struct udevice *bus)
 			continue;
 
 		if (only_one_child(bus) && (PCI_DEV(bdf) > 0))
+			continue;
+
+		/*
+		 * A powered-down switch port may never complete even a
+		 * Vendor ID read. Keep probing disabled endpoints since
+		 * other functions of a multi-function device may be active.
+		 */
+		node = pci_dev_find_ofnode(bus, bdf);
+		if (pci_bridge_disabled(node))
 			continue;
 
 		/* Check only the first access, we don't expect problems */
@@ -1013,7 +1033,7 @@ int pci_bind_bus_devices(struct udevice *bus)
 				find_id.subdevice = val >> 16;
 			}
 			ret = pci_find_and_bind_driver(bus, &find_id, bdf,
-						       &dev);
+						       node, &dev);
 		} else {
 			debug("device: %s\n", dev->name);
 		}
@@ -1902,14 +1922,16 @@ int pci_sriov_init(struct udevice *pdev, int vf_en)
 
 		if (ret == -ENODEV) {
 			struct pci_device_id find_id;
+			ofnode node;
 
 			memset(&find_id, '\0', sizeof(find_id));
 			find_id.vendor = vendor;
 			find_id.device = device;
 			find_id.class = class;
 
-			ret = pci_find_and_bind_driver(bus, &find_id,
-						       bdf, &dev);
+			node = pci_dev_find_ofnode(bus, bdf);
+			ret = pci_find_and_bind_driver(bus, &find_id, bdf,
+						       node, &dev);
 
 			if (ret)
 				return ret;
