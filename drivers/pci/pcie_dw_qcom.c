@@ -4,6 +4,7 @@
 #include <dm.h>
 #include <generic-phy.h>
 #include <pci.h>
+#include <pci_pwrctrl.h>
 #include <phy-pcie.h>
 #include <u-boot/crc.h>
 #include <power-domain.h>
@@ -37,6 +38,7 @@ struct qcom_pcie {
 	struct reset_ctl_bulk rsts;
 	struct clk_bulk clks;
 	struct gpio_desc rst_gpio;
+	struct udevice *pwrseq;
 	struct qcom_pcie_ops *ops;
 	struct udevice *vregs[NUM_SUPPLIES];
 };
@@ -293,14 +295,45 @@ static void qcom_pcie_configure(struct qcom_pcie *priv, u32 num_lanes)
 	dw_pcie_dbi_write_enable(&priv->dw, false);
 }
 
+static int qcom_pcie_start_link(struct udevice *dev)
+{
+	struct pci_controller *hose = dev_get_uclass_priv(dev);
+	struct qcom_pcie *priv = dev_get_priv(dev);
+	u32 val;
+
+	/* enable link training */
+	val = readl(priv->parf + PARF_LTSSM);
+	val |= LTSSM_EN;
+	writel(val, priv->parf + PARF_LTSSM);
+
+	if (qcom_pcie_wait_link_up(priv)) {
+		printf("PCIE-%d: Link up (Gen%d-x%d, Bus%d)\n",
+		       dev_seq(dev), pcie_dw_get_link_speed(&priv->dw),
+		       pcie_dw_get_link_width(&priv->dw),
+		       hose->first_busno);
+	} else {
+		printf("PCIE-%d: Link up timeout\n", dev_seq(dev));
+		/* An empty slot is normal, a powered switch must link up. */
+		if (priv->pwrseq)
+			return -ETIMEDOUT;
+	}
+
+	return pcie_dw_prog_outbound_atu_unroll(&priv->dw,
+						PCIE_ATU_REGION_INDEX0,
+						PCIE_ATU_TYPE_MEM,
+						priv->dw.mem.phys_start,
+						priv->dw.mem.bus_start,
+						priv->dw.mem.size);
+}
+
 static int qcom_pcie_init_port(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
 	struct phy_configure_opts_pcie opts;
+	ulong start;
 	int vreg, ret;
 	u32 val;
 
-	dm_gpio_set_value(&priv->rst_gpio, 1);
 	udelay(PERST_DELAY_US);
 
 	ret = generic_phy_init(&priv->phy);
@@ -386,8 +419,22 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	qcom_pcie_clear_aspm_l0s(priv);
 	qcom_pcie_clear_hpc(priv);
 
-	mdelay(100);
-	dm_gpio_set_value(&priv->rst_gpio, 0);
+	/* Keep PERST# asserted while the device powers up. */
+	start = timer_get_us();
+	if (CONFIG_IS_ENABLED(PCI_PWRCTRL)) {
+		ret = pci_pwrctrl_power_on(dev, dev_read_first_subnode(dev),
+					   &priv->pwrseq);
+		if (ret) {
+			dev_err(dev, "Failed to power on PCIe device (%d)\n", ret);
+			goto err_deassert_bulk;
+		}
+	}
+
+	pci_pwrctrl_wait_for_perst(start);
+	ret = dm_gpio_set_value(&priv->rst_gpio, 0);
+	if (ret)
+		goto err_deassert_bulk;
+
 	udelay(PERST_DELAY_US);
 
 	if (priv->ops && priv->ops->config_sid) {
@@ -400,13 +447,14 @@ static int qcom_pcie_init_port(struct udevice *dev)
 
 	pcie_dw_setup_host(&priv->dw);
 
-	/* enable link training */
-	val = readl(priv->parf + PARF_LTSSM);
-	val |= LTSSM_EN;
-	writel(val, priv->parf + PARF_LTSSM);
+	ret = qcom_pcie_start_link(dev);
+	if (!ret)
+		return 0;
 
-	return 0;
 err_deassert_bulk:
+	dm_gpio_set_value(&priv->rst_gpio, 1);
+	if (CONFIG_IS_ENABLED(PCI_PWRCTRL))
+		pci_pwrctrl_power_off(priv->pwrseq);
 	reset_assert_bulk(&priv->rsts);
 err_disable_clks:
 	clk_disable_bulk(&priv->clks);
@@ -426,6 +474,7 @@ static const char *qcom_pcie_vregs[NUM_SUPPLIES] = {
 static int qcom_pcie_parse_dt(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
+	const int flags = GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE;
 	int vreg, ret;
 	ofnode port;
 
@@ -453,11 +502,10 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 	 */
 	port = dev_read_first_subnode(dev);
 
-	ret = gpio_request_by_name(dev, "perst-gpios", 0,
-				   &priv->rst_gpio, GPIOD_IS_OUT);
+	ret = gpio_request_by_name(dev, "perst-gpios", 0, &priv->rst_gpio, flags);
 	if (ret && ofnode_valid(port))
 		ret = gpio_request_by_name_nodev(port, "reset-gpios", 0,
-						 &priv->rst_gpio, GPIOD_IS_OUT);
+						 &priv->rst_gpio, flags);
 	if (ret) {
 		dev_err(dev, "failed to find reset-gpios property\n");
 		return ret;
@@ -505,9 +553,7 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 static int qcom_pcie_probe(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
-	struct udevice *ctlr = pci_get_controller(dev);
-	struct pci_controller *hose = dev_get_uclass_priv(ctlr);
-	int ret = 0;
+	int ret;
 
 	priv->dw.first_busno = dev_seq(dev);
 	priv->dw.dev = dev;
@@ -517,25 +563,10 @@ static int qcom_pcie_probe(struct udevice *dev)
 		return ret;
 
 	ret = qcom_pcie_init_port(dev);
-	if (ret) {
+	if (ret)
 		dm_gpio_free(dev, &priv->rst_gpio);
-		return ret;
-	}
 
-	if (qcom_pcie_wait_link_up(priv))
-		printf("PCIE-%d: Link up (Gen%d-x%d, Bus%d)\n",
-		       dev_seq(dev), pcie_dw_get_link_speed(&priv->dw),
-		       pcie_dw_get_link_width(&priv->dw),
-		       hose->first_busno);
-	else
-		printf("PCIE-%d: Link up timeout\n", dev_seq(dev));
-
-	return pcie_dw_prog_outbound_atu_unroll(&priv->dw,
-						PCIE_ATU_REGION_INDEX0,
-						PCIE_ATU_TYPE_MEM,
-						priv->dw.mem.phys_start,
-						priv->dw.mem.bus_start,
-						priv->dw.mem.size);
+	return ret;
 }
 
 static const struct dm_pci_ops qcom_pcie_ops = {
