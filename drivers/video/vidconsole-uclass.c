@@ -551,7 +551,7 @@ static void vidconsole_putc(struct stdio_dev *sdev, const char ch)
 	struct vidconsole_priv *priv = dev_get_uclass_priv(dev);
 	int ret;
 
-	if (priv->quiet)
+	if (!priv || priv->quiet)
 		return;
 	ret = vidconsole_put_char(dev, ch);
 	if (ret) {
@@ -573,7 +573,7 @@ static void vidconsole_puts(struct stdio_dev *sdev, const char *s)
 	struct vidconsole_priv *priv = dev_get_uclass_priv(dev);
 	int ret;
 
-	if (priv->quiet)
+	if (!priv || priv->quiet)
 		return;
 	ret = vidconsole_put_string(dev, s);
 	if (ret) {
