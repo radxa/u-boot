@@ -421,6 +421,30 @@ static int xgmac_read_rom_hwaddr(struct udevice *dev)
 	return !is_valid_ethaddr(pdata->enetaddr);
 }
 
+static void xgmac_config_filter(struct xgmac_priv *xgmac)
+{
+	/* Accept multicast and broadcast, filter unicast against address 0. */
+	u32 val = XGMAC_MAC_PACKET_FILTER_PM;
+
+	if (xgmac->promisc)
+		val |= XGMAC_MAC_PACKET_FILTER_PR;
+
+	clrsetbits_le32(&xgmac->mac_regs->mac_packet_filter,
+			XGMAC_MAC_PACKET_FILTER_RA | XGMAC_MAC_PACKET_FILTER_PR,
+			val);
+}
+
+static int xgmac_set_promisc(struct udevice *dev, bool enable)
+{
+	struct xgmac_priv *xgmac = dev_get_priv(dev);
+
+	xgmac->promisc = enable;
+	if (xgmac->started)
+		xgmac_config_filter(xgmac);
+
+	return 0;
+}
+
 static int xgmac_get_phy_addr(struct xgmac_priv *priv, struct udevice *dev)
 {
 	struct ofnode_phandle_args phandle_args;
@@ -594,10 +618,7 @@ static int xgmac_start(struct udevice *dev)
 	setbits_le32(&xgmac->mac_regs->rxq_ctrl1,
 		     XGMAC_MAC_RXQ_CTRL1_MCBCQEN);
 
-	/* enable promise mode and receive all mode */
-	setbits_le32(&xgmac->mac_regs->mac_packet_filter,
-		     XGMAC_MAC_PACKET_FILTER_RA |
-			 XGMAC_MAC_PACKET_FILTER_PR);
+	xgmac_config_filter(xgmac);
 
 	/* Set TX flow control parameters */
 	/* Set Pause Time */
@@ -1225,6 +1246,7 @@ const struct eth_ops xgmac_ops = {
 	.send = xgmac_send,
 	.recv = xgmac_recv,
 	.free_pkt = xgmac_free_pkt,
+	.set_promisc = xgmac_set_promisc,
 	.write_hwaddr = xgmac_write_hwaddr,
 	.read_rom_hwaddr = xgmac_read_rom_hwaddr,
 };

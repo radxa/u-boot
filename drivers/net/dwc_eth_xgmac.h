@@ -70,6 +70,7 @@ struct xgmac_mac_regs {
 #define XGMAC_MAC_EXT_CONF_HD			BIT(24)
 
 #define XGMAC_MAC_PACKET_FILTER_RA		BIT(31)
+#define XGMAC_MAC_PACKET_FILTER_PM		BIT(4)
 #define XGMAC_MAC_PACKET_FILTER_PR		BIT(0)
 
 #define XGMAC_MAC_Q0_TX_FLOW_CTRL_PT_SHIFT	16
@@ -297,6 +298,7 @@ struct xgmac_priv {
 	void *rx_dma_buf;
 	void *rx_pkt;
 	bool started;
+	bool promisc;
 	bool reg_access_ok;
 	bool clk_ck_enabled;
 };
