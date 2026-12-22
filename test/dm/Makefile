@@ -112,6 +112,7 @@ obj-$(CONFIG_OSD) += osd.o
 obj-$(CONFIG_VIDEO) += panel.o
 obj-$(CONFIG_EFI_PARTITION) += part.o
 obj-$(CONFIG_PCI) += pci.o
+obj-$(CONFIG_PCI_PWRCTRL_TC9563) += pci_pwrctrl.o
 obj-$(CONFIG_P2SB) += p2sb.o
 obj-$(CONFIG_PCI_ENDPOINT) += pci_ep.o
 obj-$(CONFIG_PCH) += pch.o

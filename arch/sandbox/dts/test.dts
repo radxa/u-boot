@@ -1418,6 +1418,86 @@
 		compatible = "sandbox,pch";
 	};
 
+	tc9563-test {
+		#address-cells = <3>;
+		#size-cells = <2>;
+
+		tc9563_i2c: i2c {
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+
+		pcie {
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x01 0xff>;
+
+			pcie@0,0 {
+				compatible = "pci1179,0623";
+				reg = <0x10000 0 0 0 0>;
+				#address-cells = <3>;
+				#size-cells = <2>;
+				device_type = "pci";
+				ranges;
+				bus-range = <0x02 0xff>;
+				i2c-parent = <&tc9563_i2c 0x77>;
+				resx-gpios = <&gpio_c 7 GPIO_ACTIVE_LOW>;
+				vddc-supply = <&fixed_gpio_reg>;
+				vdd18-supply = <&fixed_gpio_reg>;
+				vdd09-supply = <&fixed_gpio_reg>;
+				vddio1-supply = <&fixed_gpio_reg>;
+				vddio2-supply = <&fixed_gpio_reg>;
+				vddio18-supply = <&fixed_gpio_reg>;
+
+				pcie@2,0 {
+					reg = <0x21000 0 0 0 0>;
+					#address-cells = <3>;
+					#size-cells = <2>;
+					device_type = "pci";
+					ranges;
+					bus-range = <0x04 0x04>;
+					status = "disabled";
+				};
+
+				pcie@1,0 {
+					reg = <0x20800 0 0 0 0>;
+					#address-cells = <3>;
+					#size-cells = <2>;
+					device_type = "pci";
+					ranges;
+					bus-range = <0x03 0x03>;
+					aspm-l0s-entry-delay-ns = <512>;
+					aspm-l1-entry-delay-ns = <768>;
+					toshiba,tx-amplitude-microvolt = <450000>;
+					n-fts = /bits/ 8 <42 84>;
+					toshiba,no-dfe-support;
+				};
+
+				pcie@3,0 {
+					reg = <0x21800 0 0 0 0>;
+					#address-cells = <3>;
+					#size-cells = <2>;
+					device_type = "pci";
+					ranges;
+					bus-range = <0x05 0x05>;
+					aspm-l1-entry-delay-ns = <1024>;
+
+					ethernet@0,0 {
+						reg = <0x50000 0 0 0 0>;
+						status = "disabled";
+					};
+
+					ethernet@0,1 {
+						reg = <0x50100 0 0 0 0>;
+						aspm-l1-entry-delay-ns = <1280>;
+					};
+				};
+			};
+		};
+	};
+
 	pci0: pci@0 {
 		compatible = "sandbox,pci";
 		device_type = "pci";
