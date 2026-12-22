@@ -170,7 +170,7 @@ static int geni_i2c_fifo_tx_fill(struct geni_i2c_priv *geni, struct i2c_msg *msg
 			goto skip_fill;
 		}
 
-		for (i = 0; i < geni->tx_wm; i++) {
+		for (i = 0; i < geni->tx_wm && cur_xfer < msg->len; i++) {
 			u32 temp, tx = 0;
 			unsigned int p = 0;
 
@@ -248,9 +248,14 @@ skip_drain:
 
 static int geni_i2c_xfer_tx(struct geni_i2c_priv *geni, struct i2c_msg *msg, u32 params)
 {
+	u32 cmd = msg->len ? I2C_WRITE : I2C_ADDR_ONLY;
+
 	writel(msg->len, geni->base + SE_I2C_TX_TRANS_LEN);
-	geni_i2c_setup_m_cmd(geni, I2C_WRITE, params);
-	writel(1, geni->base + SE_GENI_TX_WATERMARK_REG);
+	geni_i2c_setup_m_cmd(geni, cmd, params);
+
+	/* An address probe has no payload to feed into the TX FIFO. */
+	if (msg->len)
+		writel(1, geni->base + SE_GENI_TX_WATERMARK_REG);
 
 	return geni_i2c_fifo_tx_fill(geni, msg);
 }
