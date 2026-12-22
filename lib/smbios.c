@@ -264,13 +264,11 @@ void get_str_from_dt(const struct map_sysinfo *nprop, char *str, size_t size)
  * @val_def:	Default value
  * Return:	Valid value from sysinfo or device tree, otherwise val_def.
  */
-static int smbios_get_val_si(struct smbios_ctx * __maybe_unused ctx,
-			     const char * __maybe_unused prop,
-			     int __maybe_unused sysinfo_id, int val_def)
+static int smbios_get_val_si(struct smbios_ctx *ctx, const char *prop,
+			     int sysinfo_id, int val_def)
 {
-#if IS_ENABLED(CONFIG_GENERATE_SMBIOS_TABLE_VERBOSE)
-	int val;
 	const struct map_sysinfo *nprop;
+	int val;
 
 	if (!ctx->dev)
 		return val_def;
@@ -278,7 +276,8 @@ static int smbios_get_val_si(struct smbios_ctx * __maybe_unused ctx,
 	if (!sysinfo_get_int(ctx->dev, sysinfo_id, &val))
 		return val;
 
-	if (!IS_ENABLED(CONFIG_OF_CONTROL) || !prop)
+	if (!IS_ENABLED(CONFIG_GENERATE_SMBIOS_TABLE_VERBOSE) ||
+	    !IS_ENABLED(CONFIG_OF_CONTROL) || !prop)
 		return val_def;
 
 	if (ofnode_valid(ctx->node) && !ofnode_read_u32(ctx->node, prop, &val))
@@ -294,7 +293,7 @@ static int smbios_get_val_si(struct smbios_ctx * __maybe_unused ctx,
 	nprop = convert_sysinfo_to_dt(ctx->subnode_name, prop);
 	if (nprop && !ofnode_read_u32(ofnode_root(), nprop->dt_str, &val))
 		return val;
-#endif
+
 	return val_def;
 }
 
@@ -392,20 +391,6 @@ static int smbios_add_prop_si(struct smbios_ctx *ctx, const char *prop,
 	}
 
 	return 0;
-}
-
-/**
- * smbios_add_prop() - Add a property from the devicetree
- *
- * @prop:	property to write. The default string will be written if
- *		prop is NULL
- * @dval:	Default value to use if the string is not found or is empty
- * Return:	0 if not found, else SMBIOS string number (1 or more)
- */
-static int smbios_add_prop(struct smbios_ctx *ctx, const char *prop,
-			   const char *dval)
-{
-	return smbios_add_prop_si(ctx, prop, SYSID_NONE, dval);
 }
 
 static void smbios_set_eos(struct smbios_ctx *ctx, char *eos)
@@ -541,14 +526,11 @@ static int smbios_write_type1(ulong *current, int *handle,
 					     SYSID_SM_SYSTEM_PRODUCT, NULL);
 	t->version = smbios_add_prop_si(ctx, "version",	SYSID_SM_SYSTEM_VERSION,
 					NULL);
-	if (serial_str) {
-		t->serial_number = smbios_add_prop(ctx, NULL, serial_str);
+	/* Prefer the system serial over a chip ID supplied in serial#. */
+	t->serial_number = smbios_add_prop_si(ctx, serial_str ? NULL : "serial",
+					      SYSID_SM_SYSTEM_SERIAL, serial_str);
+	if (serial_str)
 		strlcpy((char *)t->uuid, serial_str, sizeof(t->uuid));
-	} else {
-		t->serial_number = smbios_add_prop_si(ctx, "serial",
-						      SYSID_SM_SYSTEM_SERIAL,
-						      NULL);
-	}
 	if (!sysinfo_get_data(ctx->dev, SYSID_SM_SYSTEM_UUID, &uuid,
 			      &uuid_len) &&
 	    uuid_len == sizeof(t->uuid))
@@ -657,6 +639,10 @@ static int smbios_write_type3(ulong *current, int *handle,
 	t->manufacturer = smbios_add_prop_si(ctx, "manufacturer",
 					     SYSID_SM_ENCLOSURE_MANUFACTURER,
 					     NULL);
+	t->version = smbios_add_prop_si(ctx, "version",
+					SYSID_SM_ENCLOSURE_VERSION, NULL);
+	t->serial_number = smbios_add_prop_si(ctx, "serial",
+					      SYSID_SM_ENCLOSURE_SERIAL, NULL);
 	t->chassis_type = smbios_get_val_si(ctx, "chassis-type",
 					    SYSID_SM_ENCLOSURE_TYPE,
 					    SMBIOS_ENCLOSURE_UNKNOWN);
@@ -674,10 +660,6 @@ static int smbios_write_type3(ulong *current, int *handle,
 					       SMBIOS_SECURITY_UNKNOWN);
 
 #if IS_ENABLED(CONFIG_GENERATE_SMBIOS_TABLE_VERBOSE)
-	t->version = smbios_add_prop_si(ctx, "version",
-					SYSID_SM_ENCLOSURE_VERSION, NULL);
-	t->serial_number = smbios_add_prop_si(ctx, "serial",
-					      SYSID_SM_ENCLOSURE_SERIAL, NULL);
 	t->asset_tag_number = smbios_add_prop_si(ctx, "asset-tag",
 						 SYSID_SM_ENCLOSURE_ASSET_TAG,
 						 NULL);
@@ -796,6 +778,17 @@ static int smbios_write_type4(ulong *current, int *handle,
 	t->l2_cache_handle = SMBIOS_CACHE_HANDLE_NONE;
 	t->l3_cache_handle = SMBIOS_CACHE_HANDLE_NONE;
 
+	t->core_count = smbios_get_val_si(ctx, "core-count",
+					  SYSID_SM_PROCESSOR_CORE_CNT, 0);
+	t->core_enabled = smbios_get_val_si(ctx, "core-enabled",
+					    SYSID_SM_PROCESSOR_CORE_EN, 0);
+	t->thread_count = smbios_get_val_si(ctx, "thread-count",
+					    SYSID_SM_PROCESSOR_THREAD_CNT, 0);
+	t->processor_characteristics =
+		smbios_get_val_si(ctx, "characteristics",
+				  SYSID_SM_PROCESSOR_CHARA,
+				  SMBIOS_PROCESSOR_UND);
+
 #if IS_ENABLED(CONFIG_GENERATE_SMBIOS_TABLE_VERBOSE)
 	t->voltage = smbios_get_val_si(ctx, "voltage",
 				       SYSID_SM_PROCESSOR_VOLTAGE, 0);
@@ -830,16 +823,6 @@ static int smbios_write_type4(ulong *current, int *handle,
 					  SYSID_SM_PROCESSOR_ASSET_TAG, NULL);
 	t->part_number = smbios_add_prop_si(ctx, "part-number",
 					    SYSID_SM_PROCESSOR_PN, NULL);
-	t->core_count =	smbios_get_val_si(ctx, "core-count",
-					  SYSID_SM_PROCESSOR_CORE_CNT, 0);
-	t->core_enabled = smbios_get_val_si(ctx, "core-enabled",
-					    SYSID_SM_PROCESSOR_CORE_EN, 0);
-	t->thread_count = smbios_get_val_si(ctx, "thread-count",
-					    SYSID_SM_PROCESSOR_THREAD_CNT, 0);
-	t->processor_characteristics =
-		smbios_get_val_si(ctx, "characteristics",
-				  SYSID_SM_PROCESSOR_CHARA,
-				  SMBIOS_PROCESSOR_UND);
 	t->core_count2 = smbios_get_val_si(ctx, "core-count2",
 					   SYSID_SM_PROCESSOR_CORE_CNT2, 0);
 	t->core_enabled2 = smbios_get_val_si(ctx, "core-enabled2",
