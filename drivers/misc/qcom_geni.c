@@ -8,6 +8,7 @@
 
 #include <blk.h>
 #include <part.h>
+#include <asm/global_data.h>
 #include <dm/device.h>
 #include <dm/read.h>
 #include <soc/qcom/scm.h>
@@ -25,6 +26,8 @@
 #include <soc/qcom/qup-fw-load.h>
 #include <soc/qcom/minicore.h>
 #include <dm/device_compat.h>
+
+DECLARE_GLOBAL_DATA_PTR;
 
 struct qup_se_rsc {
 	phys_addr_t base;
@@ -391,6 +394,8 @@ static int read_elf(const struct geni_se_plat *plat, enum geni_se_protocol_type 
 	return -EINVAL;
 }
 
+static int load_qupfw(struct udevice *wrapper, bool nor_only);
+
 int qcom_geni_load_firmware(phys_addr_t qup_base,
 			    struct udevice *dev)
 {
@@ -421,8 +426,15 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 	}
 
 	if (!plat->is_mini_core) {
-		if (!plat->fw)
-			return -ENOENT;
+		/* PCI power sequencing can need I2C before EVT_LAST_STAGE_INIT. */
+		if (!plat->fw) {
+			if (!(gd->flags & GD_FLG_RELOC))
+				return -ENOENT;
+
+			ret = load_qupfw(dev->parent, true);
+			if (ret)
+				return ret;
+		}
 
 		ret = read_elf(plat, rsc.protocol, &hdr);
 		if (ret) {
@@ -489,7 +501,8 @@ static int qupfw_partition(struct udevice *dev, struct disk_partition *part)
 	return -ENOENT;
 }
 
-static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part)
+static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part,
+			   bool nor_only)
 {
 	struct udevice *storage;
 	int ret;
@@ -510,6 +523,10 @@ static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part
 
 		return qupfw_partition(*blk_dev, part);
 	}
+
+	/* Probing arbitrary block devices here could recurse into PCI or I2C. */
+	if (nor_only)
+		return -ENOENT;
 
 	uclass_foreach_dev_probe(UCLASS_BLK, *blk_dev) {
 		if (!qupfw_partition(*blk_dev, part))
@@ -557,15 +574,15 @@ static void probe_children_load_firmware(struct udevice *dev)
 
 #define MAX_FW_BUF_SIZE (128 * 1024)
 
-static int load_qupfw(const void **fw, size_t *size)
+static int load_qupfw(struct udevice *wrapper, bool nor_only)
 {
 	struct disk_partition part;
-	struct udevice *blk_dev;
+	struct udevice *blk_dev, *dev;
 	void *buf;
 	size_t len;
 	int ret;
 
-	ret = find_qupfw_part(&blk_dev, &part);
+	ret = find_qupfw_part(&blk_dev, &part, nor_only);
 	if (ret)
 		return ret;
 
@@ -591,8 +608,17 @@ static int load_qupfw(const void **fw, size_t *size)
 		}
 	}
 
-	*fw = buf;
-	*size = len;
+	/* All wrappers use the same image. Load and authenticate it only once. */
+	uclass_foreach_dev(dev, wrapper->uclass) {
+		struct geni_se_plat *plat;
+
+		if (dev->driver != wrapper->driver)
+			continue;
+
+		plat = dev_get_plat(dev);
+		plat->fw = buf;
+		plat->fw_size = len;
+	}
 
 	return 0;
 }
@@ -600,8 +626,6 @@ static int load_qupfw(const void **fw, size_t *size)
 static int qcom_geni_fw_initialise(void)
 {
 	struct udevice *dev;
-	const void *fw = NULL;
-	size_t size = 0;
 	int ret = 0;
 
 	uclass_foreach_dev_probe(UCLASS_MISC, dev) {
@@ -614,19 +638,14 @@ static int qcom_geni_fw_initialise(void)
 		if (!plat->need_firmware_load)
 			continue;
 
-		/* Share one image across wrappers. Minicores only need register data. */
-		if (!plat->is_mini_core) {
+		if (!plat->is_mini_core && !plat->fw) {
 			if (ret)
 				continue;
-			if (!fw) {
-				ret = load_qupfw(&fw, &size);
-				if (ret) {
-					dev_err(dev, "Failed to load QUP firmware: %d\n", ret);
-					continue;
-				}
+			ret = load_qupfw(dev, false);
+			if (ret) {
+				dev_err(dev, "Failed to load QUP firmware: %d\n", ret);
+				continue;
 			}
-			plat->fw = fw;
-			plat->fw_size = size;
 		}
 
 		probe_children_load_firmware(dev);
