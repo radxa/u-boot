@@ -439,6 +439,39 @@ static int xgmac_get_phy_addr(struct xgmac_priv *priv, struct udevice *dev)
 	return reg;
 }
 
+static int xgmac_init_phy(struct udevice *dev)
+{
+	struct xgmac_priv *xgmac = dev_get_priv(dev);
+	struct phy_device *phy;
+	int addr, ret;
+
+	if (xgmac->phy)
+		return 0;
+
+	addr = xgmac_get_phy_addr(xgmac, dev);
+	phy = phy_connect(xgmac->mii, addr, dev, xgmac->config->interface(dev));
+	if (!phy)
+		return -ENODEV;
+
+	if (xgmac->max_speed) {
+		ret = phy_set_supported(phy, xgmac->max_speed);
+		if (ret)
+			goto err;
+	}
+
+	phy->node = xgmac->phy_of_node;
+	ret = phy_config(phy);
+	if (ret)
+		goto err;
+
+	xgmac->phy = phy;
+	return 0;
+
+err:
+	phy_shutdown(phy);
+	return ret;
+}
+
 static int xgmac_start(struct udevice *dev)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
@@ -449,7 +482,6 @@ static int xgmac_start(struct udevice *dev)
 
 	struct xgmac_desc *tx_desc = NULL;
 	struct xgmac_desc *rx_desc = NULL;
-	int addr = -1;
 
 	debug("%s(dev=%p):\n", __func__, dev);
 
@@ -472,36 +504,10 @@ static int xgmac_start(struct udevice *dev)
 
 	xgmac->reg_access_ok = true;
 
-	/*
-	 * if PHY was already connected and configured,
-	 * don't need to reconnect/reconfigure again
-	 */
-	if (!xgmac->phy) {
-		addr = xgmac_get_phy_addr(xgmac, dev);
-		xgmac->phy = phy_connect(xgmac->mii, addr, dev,
-					 xgmac->config->interface(dev));
-		if (!xgmac->phy) {
-			pr_err("%s phy_connect() failed\n", dev->name);
-			ret = -ENODEV;
-			goto err_stop_resets;
-		}
-
-		if (xgmac->max_speed) {
-			ret = phy_set_supported(xgmac->phy, xgmac->max_speed);
-			if (ret) {
-				pr_err("%s phy_set_supported() failed: %d\n",
-				       dev->name, ret);
-
-				goto err_shutdown_phy;
-			}
-		}
-
-		xgmac->phy->node = xgmac->phy_of_node;
-		ret = phy_config(xgmac->phy);
-		if (ret < 0) {
-			pr_err("%s phy_config() failed: %d\n", dev->name, ret);
-			goto err_shutdown_phy;
-		}
+	ret = xgmac_init_phy(dev);
+	if (ret) {
+		pr_err("%s PHY setup failed: %d\n", dev->name, ret);
+		goto err_stop_resets;
 	}
 
 	ret = phy_startup(xgmac->phy);
@@ -1132,7 +1138,7 @@ int xgmac_probe(struct udevice *dev, void *regs,
 	ret = xgmac->config->ops->xgmac_start_clks(dev);
 	if (ret < 0) {
 		pr_err("%s xgmac_start_clks() failed: %d\n", dev->name, ret);
-		goto err_remove_resources_core;
+		goto err_remove_resources;
 	}
 
 	if (IS_ENABLED(CONFIG_DM_ETH_PHY))
@@ -1159,16 +1165,29 @@ int xgmac_probe(struct udevice *dev, void *regs,
 		}
 	}
 
+	/* Let the PHY negotiate in parallel with the rest of boot. */
+	if (config->config_phy_on_probe) {
+		ret = xgmac_init_phy(dev);
+		if (ret)
+			goto err_unregister_mdio;
+	}
+
 	if (IS_ENABLED(CONFIG_DM_ETH_PHY))
 		eth_phy_set_mdio_bus(dev, xgmac->mii);
 
 	debug("%s: OK\n", __func__);
 	return 0;
 
+err_unregister_mdio:
+	if (xgmac->mii->priv != xgmac)
+		goto err_stop_clks;
+	mdio_unregister(xgmac->mii);
 err_free_mdio:
 	mdio_free(xgmac->mii);
 err_stop_clks:
 	xgmac->config->ops->xgmac_stop_clks(dev);
+err_remove_resources:
+	xgmac->config->ops->xgmac_remove_resources(dev);
 err_remove_resources_core:
 	xgmac_remove_resources_core(dev);
 
@@ -1182,8 +1201,10 @@ int xgmac_remove(struct udevice *dev)
 
 	debug("%s(dev=%p):\n", __func__, dev);
 
-	mdio_unregister(xgmac->mii);
-	mdio_free(xgmac->mii);
+	if (xgmac->mii->priv == xgmac) {
+		mdio_unregister(xgmac->mii);
+		mdio_free(xgmac->mii);
+	}
 	xgmac->config->ops->xgmac_stop_clks(dev);
 	xgmac->config->ops->xgmac_remove_resources(dev);
 

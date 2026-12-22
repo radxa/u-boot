@@ -240,6 +240,7 @@ struct xgmac_desc {
 
 struct xgmac_config {
 	bool reg_access_always_ok;
+	bool config_phy_on_probe;
 	int swr_wait;
 	int config_mac;
 	int config_mac_mdio;
