@@ -6,6 +6,14 @@ config MSM8916_USB_PHY
 
 	  This PHY is found on qualcomm dragonboard410c development board.
 
+config PHY_QCOM_DP
+	bool "Qualcomm standalone DisplayPort PHY driver"
+	depends on PHY && ARCH_SNAPDRAGON && CLK && DM_REGULATOR
+	help
+	  Support the standalone DisplayPort PHY and its link and pixel
+	  clock outputs on SC8280XP. This supports RBR and HBR operation
+	  on one, two or four lanes.
+
 config PHY_QCOM_IPQ4019_USB
 	bool "Qualcomm IPQ4019 USB PHY driver"
 	depends on PHY && ARCH_IPQ40XX
