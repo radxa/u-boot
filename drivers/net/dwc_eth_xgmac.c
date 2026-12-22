@@ -537,6 +537,7 @@ static int xgmac_start(struct udevice *dev)
 
 	if (!xgmac->phy->link) {
 		pr_err("%s No link\n", dev->name);
+		ret = -ENETDOWN;
 		goto err_shutdown_phy;
 	}
 
@@ -781,6 +782,7 @@ static int xgmac_start(struct udevice *dev)
 err_shutdown_phy:
 	phy_shutdown(xgmac->phy);
 err_stop_resets:
+	xgmac->reg_access_ok = false;
 	xgmac->config->ops->xgmac_stop_resets(dev);
 err:
 	pr_err("%s FAILED: %d\n", dev->name, ret);
