@@ -868,6 +868,9 @@ static int xgmac_send(struct udevice *dev, void *packet, int length)
 	debug("%s(dev=%p, packet=%p, length=%d):\n", __func__, dev, packet,
 	      length);
 
+	if (length <= 0 || length > XGMAC_MAX_PACKET_SIZE)
+		return -EMSGSIZE;
+
 	memcpy(xgmac->tx_dma_buf, packet, length);
 	xgmac->config->ops->xgmac_flush_buffer(xgmac->tx_dma_buf, length);
 
@@ -901,24 +904,35 @@ static int xgmac_send(struct udevice *dev, void *packet, int length)
 	return -ETIMEDOUT;
 }
 
+static int xgmac_free_pkt(struct udevice *dev, u8 *packet, int length);
+
 static int xgmac_recv(struct udevice *dev, int flags, uchar **packetp)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 	struct xgmac_desc *rx_desc;
+	u32 status;
 	int length;
 
 	debug("%s(dev=%p, flags=0x%x):\n", __func__, dev, flags);
 
 	rx_desc = xgmac_get_desc(xgmac, xgmac->rx_desc_idx, true);
 	xgmac->config->ops->xgmac_inval_desc(rx_desc);
-	if (rx_desc->des3 & XGMAC_DESC3_OWN) {
+	status = rx_desc->des3;
+	if (status & XGMAC_DESC3_OWN) {
 		debug("%s: RX packet not available\n", __func__);
 		return -EAGAIN;
 	}
 
 	*packetp = xgmac->rx_dma_buf +
 		   (xgmac->rx_desc_idx * XGMAC_MAX_PACKET_SIZE);
-	length = rx_desc->des3 & XGMAC_RDES3_PKT_LENGTH_MASK;
+	length = status & XGMAC_RDES3_PKT_LENGTH_MASK;
+	/* Only a complete frame in a single RX buffer can be handed up. */
+	if ((status & (XGMAC_RDES3_ES | XGMAC_RDES3_CTXT)) ||
+	    !(status & XGMAC_DESC3_FD) || !(status & XGMAC_DESC3_LD) ||
+	    !length || length > XGMAC_MAX_PACKET_SIZE) {
+		xgmac_free_pkt(dev, *packetp, XGMAC_MAX_PACKET_SIZE);
+		return -EAGAIN;
+	}
 	debug("%s: *packetp=%p, length=%d\n", __func__, *packetp, length);
 
 	xgmac->config->ops->xgmac_inval_buffer(*packetp, length);
@@ -926,7 +940,7 @@ static int xgmac_recv(struct udevice *dev, int flags, uchar **packetp)
 	return length;
 }
 
-static int xgmac_free_pkt(struct udevice *dev, uchar *packet, int length)
+static int xgmac_free_pkt(struct udevice *dev, u8 *packet, int length)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 	u32 idx, idx_mask = xgmac->desc_per_cacheline - 1;
