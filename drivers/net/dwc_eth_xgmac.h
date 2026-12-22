@@ -48,6 +48,7 @@ struct xgmac_mac_regs {
 };
 
 #define XGMAC_TIMEOUT_100MS			100
+#define XGMAC_MAC_CONF_SS_MASK			GENMASK(31, 29)
 #define XGMAC_MAC_CONF_SS_SHIFT			29
 #define XGMAC_MAC_CONF_SS_10G_XGMII		0
 #define XGMAC_MAC_CONF_SS_2_5G_GMII		2
@@ -243,6 +244,7 @@ struct xgmac_config {
 	int config_mac;
 	int config_mac_mdio;
 	unsigned int axi_bus_width;
+	unsigned int max_fifo_size;
 	phy_interface_t (*interface)(const struct udevice *dev);
 	struct xgmac_ops *ops;
 };
@@ -260,6 +262,7 @@ struct xgmac_ops {
 	int (*xgmac_start_resets)(struct udevice *dev);
 	int (*xgmac_stop_clks)(struct udevice *dev);
 	int (*xgmac_start_clks)(struct udevice *dev);
+	int (*xgmac_set_speed)(struct udevice *dev, int speed);
 	int (*xgmac_calibrate_pads)(struct udevice *dev);
 	int (*xgmac_disable_calibration)(struct udevice *dev);
 	int (*xgmac_get_enetaddr)(struct udevice *dev);

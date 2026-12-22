@@ -305,50 +305,11 @@ static int xgmac_set_half_duplex(struct udevice *dev)
 	return 0;
 }
 
-static int xgmac_set_gmii_speed(struct udevice *dev)
-{
-	struct xgmac_priv *xgmac = dev_get_priv(dev);
-	u32 val;
-
-	debug("%s(dev=%p):\n", __func__, dev);
-
-	val = XGMAC_MAC_CONF_SS_1G_GMII << XGMAC_MAC_CONF_SS_SHIFT;
-	writel(val, &xgmac->mac_regs->tx_configuration);
-
-	return 0;
-}
-
-static int xgmac_set_mii_speed_100(struct udevice *dev)
-{
-	struct xgmac_priv *xgmac = dev_get_priv(dev);
-	u32 val;
-
-	debug("%s(dev=%p):\n", __func__, dev);
-
-	val = XGMAC_MAC_CONF_SS_100M_MII << XGMAC_MAC_CONF_SS_SHIFT;
-	writel(val, &xgmac->mac_regs->tx_configuration);
-
-	return 0;
-}
-
-static int xgmac_set_mii_speed_10(struct udevice *dev)
-{
-	struct xgmac_priv *xgmac = dev_get_priv(dev);
-	u32 val;
-
-	debug("%s(dev=%p):\n", __func__, dev);
-
-	val = XGMAC_MAC_CONF_SS_2_10M_MII << XGMAC_MAC_CONF_SS_SHIFT;
-	writel(val, &xgmac->mac_regs->tx_configuration);
-
-	return 0;
-}
-
 static int xgmac_adjust_link(struct udevice *dev)
 {
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
+	u32 val;
 	int ret;
-	bool en_calibration;
 
 	debug("%s(dev=%p):\n", __func__, dev);
 
@@ -362,28 +323,33 @@ static int xgmac_adjust_link(struct udevice *dev)
 	}
 
 	switch (xgmac->phy->speed) {
+	case SPEED_2500:
+		val = XGMAC_MAC_CONF_SS_2_5G_GMII;
+		break;
 	case SPEED_1000:
-		en_calibration = true;
-		ret = xgmac_set_gmii_speed(dev);
+		val = XGMAC_MAC_CONF_SS_1G_GMII;
 		break;
 	case SPEED_100:
-		en_calibration = true;
-		ret = xgmac_set_mii_speed_100(dev);
+		val = XGMAC_MAC_CONF_SS_100M_MII;
 		break;
 	case SPEED_10:
-		en_calibration = false;
-		ret = xgmac_set_mii_speed_10(dev);
+		val = XGMAC_MAC_CONF_SS_2_10M_MII;
 		break;
 	default:
 		pr_err("%s invalid speed %d\n", dev->name, xgmac->phy->speed);
 		return -EINVAL;
 	}
-	if (ret < 0) {
-		pr_err("%s xgmac_set_*mii_speed*() failed: %d\n", dev->name, ret);
-		return ret;
+
+	if (xgmac->config->ops->xgmac_set_speed) {
+		ret = xgmac->config->ops->xgmac_set_speed(dev, xgmac->phy->speed);
+		if (ret)
+			return ret;
 	}
 
-	if (en_calibration) {
+	clrsetbits_le32(&xgmac->mac_regs->tx_configuration,
+			XGMAC_MAC_CONF_SS_MASK, val << XGMAC_MAC_CONF_SS_SHIFT);
+
+	if (xgmac->phy->speed != SPEED_10) {
 		ret = xgmac->config->ops->xgmac_calibrate_pads(dev);
 		if (ret < 0) {
 			pr_err("%s xgmac_calibrate_pads() failed: %d\n",
@@ -496,6 +462,14 @@ static int xgmac_start(struct udevice *dev)
 		goto err;
 	}
 
+	ret = wait_for_bit_le32(&xgmac->dma_regs->mode,
+				XGMAC_DMA_MODE_SWR, false,
+				xgmac->config->swr_wait, false);
+	if (ret) {
+		pr_err("%s XGMAC_DMA_MODE_SWR stuck: %d\n", dev->name, ret);
+		goto err_stop_resets;
+	}
+
 	xgmac->reg_access_ok = true;
 
 	/*
@@ -548,14 +522,6 @@ static int xgmac_start(struct udevice *dev)
 		goto err_shutdown_phy;
 	}
 
-	ret = wait_for_bit_le32(&xgmac->dma_regs->mode,
-				XGMAC_DMA_MODE_SWR, false,
-				xgmac->config->swr_wait, false);
-	if (ret) {
-		pr_err("%s XGMAC_DMA_MODE_SWR stuck: %d\n", dev->name, ret);
-		goto err_stop_resets;
-	}
-
 	ret = xgmac->config->ops->xgmac_calibrate_pads(dev);
 	if (ret < 0) {
 		pr_err("%s xgmac_calibrate_pads() failed: %d\n", dev->name, ret);
@@ -578,7 +544,7 @@ static int xgmac_start(struct udevice *dev)
 	setbits_le32(&xgmac->mtl_regs->rxq0_operation_mode,
 		     XGMAC_MTL_RXQ0_OPERATION_MODE_RSF);
 
-	/* Transmit/Receive queue fifo size; use all RAM for 1 queue */
+	/* Allocate the available FIFO space to queue 0. */
 	val = readl(&xgmac->mac_regs->hw_feature1);
 	tx_fifo_sz = (val >> XGMAC_MAC_HW_FEATURE1_TXFIFOSIZE_SHIFT) &
 		XGMAC_MAC_HW_FEATURE1_TXFIFOSIZE_MASK;
@@ -589,8 +555,15 @@ static int xgmac_start(struct udevice *dev)
 	 * r/tx_fifo_sz is encoded as log2(n / 128). Undo that by shifting.
 	 * r/tqs is encoded as (n / 256) - 1.
 	 */
-	tqs = (128 << tx_fifo_sz) / 256 - 1;
-	rqs = (128 << rx_fifo_sz) / 256 - 1;
+	tx_fifo_sz = 128U << tx_fifo_sz;
+	rx_fifo_sz = 128U << rx_fifo_sz;
+	if (xgmac->config->max_fifo_size) {
+		tx_fifo_sz = min(tx_fifo_sz, xgmac->config->max_fifo_size);
+		rx_fifo_sz = min(rx_fifo_sz, xgmac->config->max_fifo_size);
+	}
+
+	tqs = tx_fifo_sz / 256 - 1;
+	rqs = rx_fifo_sz / 256 - 1;
 
 	clrsetbits_le32(&xgmac->mtl_regs->txq0_operation_mode,
 			XGMAC_MTL_TXQ0_OPERATION_MODE_TQS_MASK <<
