@@ -13,6 +13,7 @@
 #include <pwrseq.h>
 #include <asm/gpio.h>
 #include <dm/device_compat.h>
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <power/regulator.h>
@@ -20,12 +21,46 @@
 #define TC9563_GPIO_CONFIG		0x801208
 #define TC9563_RESET_GPIO		0x801210
 #define TC9563_PERST_MASK		(BIT(2) | BIT(3))
+#define TC9563_ETH_DELAY		0x8200d8
+#define TC9563_ETH_L0S_MASK		GENMASK(17, 13)
+#define TC9563_ETH_L1_MASK		GENMASK(27, 18)
+#define TC9563_PORT_L0S_DELAY		0x82496c
+#define TC9563_PORT_L1_DELAY		0x824970
+#define TC9563_NFTS_GEN1		0x824978
+#define TC9563_NFTS_GEN2		0x82497c
 #define TC9563_LANE_ACCESS		0x828000
-#define TC9563_PORT_ACCESS		0x82c030
+#define TC9563_RATE_OVERRIDE		0x828040
+#define TC9563_RATE_CHANGE		0x828050
+#define TC9563_TX_MARGIN		0x828234
+#define TC9563_DFE_PD_MASK		0x828254
+#define TC9563_DFE_ENABLE		0x828a04
+#define TC9563_DFE_EQ0_MODE		0x828a08
+#define TC9563_DFE_EQ1_MODE		0x828a0c
+#define TC9563_DFE_EQ2_MODE		0x828a14
 #define TC9563_POWER_CONTROL		0x82b09c
 #define TC9563_POWER_OVERRIDE		0x82b2c8
+#define TC9563_PORT_SELECT		0x82c02c
+#define TC9563_PORT_ACCESS		0x82c030
 
 #define TC9563_OSC_STABLE_MS		10
+#define TC9563_DELAY_UNIT_NS		256
+#define TC9563_TX_MIN_UV		400000
+#define TC9563_TX_STEP_UV		3125
+
+enum tc9563_port {
+	TC9563_USP,
+	TC9563_DSP1,
+	TC9563_DSP2,
+	TC9563_VDSP,
+	TC9563_ETH,
+};
+
+/* The PHY selector differs from the port bit mask for DSP2. */
+static const u8 tc9563_phy_sel[] = {
+	[TC9563_USP] = BIT(0),
+	[TC9563_DSP1] = BIT(1),
+	[TC9563_DSP2] = BIT(3),
+};
 
 static const char *const tc9563_supplies[] = {
 	"vddc-supply", "vdd18-supply", "vdd09-supply",
@@ -77,14 +112,14 @@ static int tc9563_reset_ports(struct tc9563 *priv, bool assert_reset)
 }
 
 /* Vendor PHY power-down sequence for an unused external downstream port. */
-static int tc9563_disable_port(struct tc9563 *priv, int port)
+static int tc9563_disable_port(struct tc9563 *priv, enum tc9563_port port)
 {
 	const struct tc9563_reg select[] = {
-		{ TC9563_PORT_ACCESS, port == 1 ? 0x2 : 0x8 },
-		{ TC9563_LANE_ACCESS, port == 1 ? 0x3 : 0x1 },
+		{ TC9563_PORT_ACCESS, tc9563_phy_sel[port] },
+		{ TC9563_LANE_ACCESS, port == TC9563_DSP1 ? 0x3 : 0x1 },
 		{ TC9563_POWER_CONTROL, 0x014f4804 },
 		{ TC9563_POWER_OVERRIDE, 0x1 },
-		{ TC9563_PORT_ACCESS, port == 1 ? 0x4 : 0x8 },
+		{ TC9563_PORT_ACCESS, port == TC9563_DSP1 ? 0x4 : 0x8 },
 	};
 	static const struct tc9563_reg power_down[] = {
 		{ 0x82900c, 1 }, { 0x829010, 1 }, { 0x829018, 0 },
@@ -104,12 +139,152 @@ static int tc9563_disable_port(struct tc9563 *priv, int port)
 	return tc9563_write_seq(priv, power_down, ARRAY_SIZE(power_down));
 }
 
+/* Both Ethernet functions share a delay register with unrelated fields. */
+static int tc9563_eth_delays(struct tc9563 *priv, u32 l0s, u32 l1)
+{
+	__le32 data;
+	u32 val;
+	int ret;
+
+	if (!FIELD_FIT(TC9563_ETH_L0S_MASK, l0s) || !FIELD_FIT(TC9563_ETH_L1_MASK, l1))
+		return -ERANGE;
+
+	ret = dm_i2c_read(priv->chip, TC9563_ETH_DELAY, (u8 *)&data, sizeof(data));
+	if (ret)
+		return ret;
+
+	val = le32_to_cpu(data);
+	if (l0s)
+		val = u32_replace_bits(val, l0s, TC9563_ETH_L0S_MASK);
+	if (l1)
+		val = u32_replace_bits(val, l1, TC9563_ETH_L1_MASK);
+
+	return tc9563_write(priv, TC9563_ETH_DELAY, val);
+}
+
+static int tc9563_set_delays(struct tc9563 *priv, ofnode node, enum tc9563_port port)
+{
+	u32 l0s, l1;
+	int ret;
+
+	l0s = ofnode_read_u32_default(node, "aspm-l0s-entry-delay-ns", 0);
+	l1 = ofnode_read_u32_default(node, "aspm-l1-entry-delay-ns", 0);
+	l0s /= TC9563_DELAY_UNIT_NS;
+	l1 /= TC9563_DELAY_UNIT_NS;
+	if (!l0s && !l1)
+		return 0;
+
+	if (port == TC9563_ETH)
+		return tc9563_eth_delays(priv, l0s, l1);
+
+	ret = tc9563_write(priv, TC9563_PORT_SELECT, BIT(port));
+	if (ret)
+		return ret;
+
+	if (l0s) {
+		ret = tc9563_write(priv, TC9563_PORT_L0S_DELAY, l0s);
+		if (ret)
+			return ret;
+	}
+
+	if (l1)
+		return tc9563_write(priv, TC9563_PORT_L1_DELAY, l1);
+
+	return 0;
+}
+
+static int tc9563_disable_dfe(struct tc9563 *priv, enum tc9563_port port)
+{
+	const struct tc9563_reg seq[] = {
+		{ TC9563_PORT_ACCESS, tc9563_phy_sel[port] },
+		{ TC9563_LANE_ACCESS, port == TC9563_DSP2 ? 1 : 3 },
+		{ TC9563_DFE_ENABLE, 0 },
+		{ TC9563_DFE_EQ0_MODE, 0x411 },
+		{ TC9563_DFE_EQ1_MODE, 0x11 },
+		{ TC9563_DFE_EQ2_MODE, 0x11 },
+		{ TC9563_DFE_PD_MASK, 0x7 },
+		{ TC9563_RATE_OVERRIDE, 0x10 },
+		{ TC9563_RATE_CHANGE, port == TC9563_USP ? 0x1 : 0x21 },
+		{ TC9563_RATE_CHANGE, 0 },
+		{ TC9563_RATE_OVERRIDE, 0 },
+	};
+
+	return tc9563_write_seq(priv, seq, ARRAY_SIZE(seq));
+}
+
+static int tc9563_configure_port(struct tc9563 *priv, ofnode node, enum tc9563_port port)
+{
+	const u8 *nfts;
+	int len, ret;
+	u32 amp;
+
+	if (!ofnode_is_enabled(node)) {
+		if (port == TC9563_DSP1 || port == TC9563_DSP2)
+			return tc9563_disable_port(priv, port);
+
+		return 0;
+	}
+
+	ret = tc9563_set_delays(priv, node, port);
+	if (ret)
+		return ret;
+
+	if (port == TC9563_VDSP) {
+		ofnode child;
+
+		ofnode_for_each_subnode(child, node) {
+			if (ofnode_is_enabled(child))
+				return tc9563_set_delays(priv, child, TC9563_ETH);
+		}
+
+		return 0;
+	}
+
+	amp = ofnode_read_u32_default(node, "toshiba,tx-amplitude-microvolt", 0);
+	if (amp >= TC9563_TX_MIN_UV) {
+		const struct tc9563_reg seq[] = {
+			{ TC9563_PORT_ACCESS, tc9563_phy_sel[port] },
+			{ TC9563_LANE_ACCESS, 0x3 },
+			{ TC9563_TX_MARGIN, (amp - TC9563_TX_MIN_UV) / TC9563_TX_STEP_UV },
+		};
+
+		ret = tc9563_write_seq(priv, seq, ARRAY_SIZE(seq));
+		if (ret)
+			return ret;
+	}
+
+	nfts = ofnode_get_property(node, "n-fts", &len);
+	if (nfts && len < 2)
+		return -EINVAL;
+	if (nfts && nfts[0]) {
+		const struct tc9563_reg seq[] = {
+			{ TC9563_PORT_SELECT, BIT(port) },
+			{ TC9563_NFTS_GEN1, nfts[0] },
+			{ TC9563_NFTS_GEN2, nfts[1] },
+		};
+
+		ret = tc9563_write_seq(priv, seq, ARRAY_SIZE(seq));
+		if (ret)
+			return ret;
+	}
+
+	if (ofnode_read_bool(node, "toshiba,no-dfe-support"))
+		return tc9563_disable_dfe(priv, port);
+
+	return 0;
+}
+
 static int tc9563_configure(struct udevice *dev)
 {
 	struct tc9563 *priv = dev_get_priv(dev);
 	struct fdt_pci_addr addr;
+	enum tc9563_port port;
 	ofnode node;
-	int port, ret;
+	int ret;
+
+	ret = tc9563_configure_port(priv, dev_ofnode(dev), TC9563_USP);
+	if (ret)
+		return ret;
 
 	/* Use the PCI device number, even if ports are omitted or reordered. */
 	dev_for_each_subnode(node, dev) {
@@ -117,10 +292,10 @@ static int tc9563_configure(struct udevice *dev)
 			continue;
 
 		port = PCI_DEV(addr.phys_hi);
-		if (PCI_FUNC(addr.phys_hi) || port < 1 || port > 2 || ofnode_is_enabled(node))
+		if (PCI_FUNC(addr.phys_hi) || port < TC9563_DSP1 || port > TC9563_VDSP)
 			continue;
 
-		ret = tc9563_disable_port(priv, port);
+		ret = tc9563_configure_port(priv, node, port);
 		if (ret)
 			return ret;
 	}
