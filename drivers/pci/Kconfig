@@ -52,6 +52,19 @@ config SPL_PCI_PNP
 	  be set up in the SPL phase. Often it is enough to manually configure
 	  one device, so this option can be disabled.
 
+config PCI_PWRCTRL
+	bool
+	select PWRSEQ
+
+config PCI_PWRCTRL_TC9563
+	bool "Toshiba TC9563 PCIe switch power control"
+	depends on OF_REAL && DM_I2C && DM_GPIO && DM_REGULATOR
+	select PCI_PWRCTRL
+	help
+	  Enable supplies, release reset and configure a TC9563 (QPS615)
+	  switch over I2C before training its upstream PCIe link. The host
+	  controller driver must support pre-link power sequencing.
+
 config PCI_REGION_MULTI_ENTRY
 	bool "Enable Multiple entries of region type MEMORY in ranges for PCI"
 	help

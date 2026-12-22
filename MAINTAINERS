@@ -1410,6 +1410,7 @@ F:	cmd/pci.c
 F:	drivers/pci
 F:	include/pci.h
 F:	include/pci_ids.h
+F:	include/pci_pwrctrl.h
 F:	include/phy-pcie.h
 F:	test/dm/pci.c
 N:	pci

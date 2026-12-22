@@ -5,6 +5,8 @@
 
 obj-$(CONFIG_VIDEO) += pci_rom.o
 obj-$(CONFIG_PCI) += pci-uclass.o pci_auto.o
+obj-$(CONFIG_$(PHASE_)PCI_PWRCTRL) += pci_pwrctrl.o
+obj-$(CONFIG_$(PHASE_)PCI_PWRCTRL_TC9563) += pci_pwrctrl_tc9563.o
 obj-$(CONFIG_DM_PCI_COMPAT) += pci_compat.o
 obj-$(CONFIG_PCI_SANDBOX) += pci_sandbox.o
 obj-$(CONFIG_SANDBOX) += pci-emul-uclass.o
