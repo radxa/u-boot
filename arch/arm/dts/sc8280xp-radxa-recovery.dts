@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+/dts-v1/;
+
+#include "sc8280xp-radxa-base.dtsi"
+
+/ {
+	model = "Radxa SC8280XP (serial recovery)";
+	compatible = "radxa,sc8280xp-recovery", "qcom,sc8280xp";
+};

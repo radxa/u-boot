@@ -13,9 +13,14 @@ CONFIG_ARM=y
 # BL33 slot in the TF-A memory map (0x9f800000 - 0x9fc00000)
 CONFIG_TEXT_BASE=0x9f800000
 
-# The board devicetree is not in Linux yet
+CONFIG_SYS_VENDOR="radxa"
+CONFIG_SYS_BOARD="sc8280xp"
+CONFIG_SYS_CONFIG_NAME="qcom"
 # CONFIG_OF_UPSTREAM is not set
-CONFIG_DEFAULT_DEVICE_TREE="sc8280xp-radxa-dragon-q8b"
+CONFIG_MULTI_DTB_FIT=y
+CONFIG_OF_NO_CONTROL_FDT_FALLBACK=y
+CONFIG_DEFAULT_DEVICE_TREE="sc8280xp-radxa-recovery"
+CONFIG_OF_LIST="sc8280xp-radxa-recovery sc8280xp-radxa-dragon-q8b sc8280xp-radxa-dragonstation-6 sc8280xp-radxa-dragonbay-4-pro"
 
 CONFIG_CLK_QCOM_SC8280XP=y
 CONFIG_PINCTRL_QCOM_SC8280XP=y

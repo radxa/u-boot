@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+/dts-v1/;
+
+#include "sc8280xp-radxa-common.dtsi"
+#include "sc8280xp-radxa-hdmi.dtsi"
+
+/ {
+	model = "Radxa DragonStation 6";
+	compatible = "radxa,dragonstation-6", "radxa,rcore-q8280", "qcom,sc8280xp";
+
+	dc_in_19v: regulator-dc-in-19v {
+		compatible = "regulator-fixed";
+		regulator-name = "dc_in_19v";
+		regulator-min-microvolt = <19000000>;
+		regulator-max-microvolt = <19000000>;
+		regulator-always-on;
+	};
+
+	qps615_1_vcc_1v8: regulator-qps615-1-vcc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "qps615_1_vcc_1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&vcc_qps615_3v3>;
+	};
+
+	qps615_1_vdd_0p9: regulator-qps615-1-vdd-0p9 {
+		compatible = "regulator-fixed";
+		regulator-name = "qps615_1_vdd_0p9";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		vin-supply = <&vcc_qps615_3v3>;
+	};
+
+	qps615_2_vcc_1v8: regulator-qps615-2-vcc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "qps615_2_vcc_1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&vcc_qps615_3v3>;
+	};
+
+	qps615_2_vdd_0p9: regulator-qps615-2-vdd-0p9 {
+		compatible = "regulator-fixed";
+		regulator-name = "qps615_2_vdd_0p9";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		vin-supply = <&vcc_qps615_3v3>;
+	};
+
+	vcc_3v3: regulator-vcc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	vcc_5v_s: regulator-vcc-5v-s {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_5v_s";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&tlmm 159 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <250000>;
+		off-on-delay-us = <150000>;
+		pinctrl-0 = <&vcc_5v_s_reg_en>;
+		pinctrl-names = "default";
+	};
+
+	/* Power downstream M.2 slots before enumerating either switch. */
+	vcc_nvme4_3v3: regulator-vcc-nvme4-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme4_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 201 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&nvme4_reg_en>;
+		pinctrl-names = "default";
+		regulator-boot-on;
+		vin-supply = <&vcc_3v3>;
+	};
+
+	vcc_nvme5_3v3: regulator-vcc-nvme5-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme5_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 135 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&nvme5_reg_en>;
+		pinctrl-names = "default";
+		regulator-boot-on;
+		vin-supply = <&vcc_3v3>;
+	};
+
+	vcc_nvme_3v3_duo1: regulator-vcc-nvme-3v3-duo1 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme_3v3_duo1";
+		regulator-boot-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 213 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&nvme1_reg_en>;
+		pinctrl-names = "default";
+		vin-supply = <&dc_in_19v>;
+	};
+
+	vcc_nvme_3v3_duo2: regulator-vcc-nvme-3v3-duo2 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme_3v3_duo2";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 212 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&nvme2_reg_en>;
+		pinctrl-names = "default";
+		vin-supply = <&dc_in_19v>;
+	};
+
+	/*
+	 * Load switch U5 feeding both QPS615 modules. Each module derives
+	 * its 0.9 V core and then its 1.8 V I/O rail from this supply, so
+	 * the delay also covers their ramps.
+	 */
+	vcc_qps615_3v3: regulator-vcc-qps615-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_qps615_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 202 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <10000>;
+		pinctrl-0 = <&qps615_3v3_en>;
+		pinctrl-names = "default";
+		vin-supply = <&vcc_3v3>;
+		regulator-boot-on;
+	};
+};
+
+&vph_pwr {
+	regulator-min-microvolt = <4200000>;
+	regulator-max-microvolt = <4200000>;
+};
+
+&i2c8 {
+	pinctrl-0 = <&qup_i2c8_data_clk>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&pcie2a {
+	num-lanes = <2>;
+};
+
+&pcie2a_port0 {
+	reset-gpios = <&tlmm 143 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 145 GPIO_ACTIVE_LOW>;
+
+	pcie@0,0 {
+		compatible = "pci1179,0623";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		ranges;
+		bus-range = <0x2 0xff>;
+		/*
+		 * The Ethernet RX FIFOs overflow while this link exits L1.1/L1.2
+		 * unless the link partner honors PAUSE frames.
+		 */
+		aspm-no-l1ss;
+		vddc-supply = <&qps615_2_vdd_0p9>;
+		vdd18-supply = <&qps615_2_vcc_1v8>;
+		vdd09-supply = <&qps615_2_vdd_0p9>;
+		vddio1-supply = <&qps615_2_vcc_1v8>;
+		vddio2-supply = <&qps615_2_vcc_1v8>;
+		vddio18-supply = <&qps615_2_vcc_1v8>;
+		i2c-parent = <&i2c8 0x77>;
+		resx-gpios = <&tlmm 131 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&tc9563_2_resx_n>;
+		pinctrl-names = "default";
+
+		pcie@1,0 {
+			compatible = "pciclass,0604";
+			reg = <0x20800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x3 0xff>;
+			status = "okay";
+		};
+
+		pcie@2,0 {
+			compatible = "pciclass,0604";
+			reg = <0x21000 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x4 0xff>;
+			status = "okay";
+		};
+
+		/* The onboard 10GBASE-R MAC is left to the OS. */
+		pcie@3,0 {
+			compatible = "pciclass,0604";
+			reg = <0x21800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x5 0xff>;
+		};
+	};
+};
+
+&pcie2b {
+	vddpe-3v3-supply = <&vcc_nvme_3v3_duo2>;
+	pinctrl-0 = <&pcie2b_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&pcie2b_phy {
+	vdda-phy-supply = <&vreg_l6d>;
+	vdda-pll-supply = <&vreg_l4d>;
+	vdda-qref-supply = <&vreg_l9d>;
+	status = "okay";
+};
+
+&pcie2b_port0 {
+	compatible = "pciclass,0604";
+	reset-gpios = <&tlmm 147 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 146 GPIO_ACTIVE_LOW>;
+};
+
+&pcie3a_port0 {
+	reset-gpios = <&tlmm 151 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 148 GPIO_ACTIVE_LOW>;
+
+	pcie@0,0 {
+		compatible = "pci1179,0623";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		ranges;
+		bus-range = <0x2 0xff>;
+		/*
+		 * The Ethernet RX FIFOs overflow while this link exits L1.1/L1.2
+		 * unless the link partner honors PAUSE frames.
+		 */
+		aspm-no-l1ss;
+		vddc-supply = <&qps615_1_vdd_0p9>;
+		vdd18-supply = <&qps615_1_vcc_1v8>;
+		vdd09-supply = <&qps615_1_vdd_0p9>;
+		vddio1-supply = <&qps615_1_vcc_1v8>;
+		vddio2-supply = <&qps615_1_vcc_1v8>;
+		vddio18-supply = <&qps615_1_vcc_1v8>;
+		i2c-parent = <&i2c21 0x77>;
+		resx-gpios = <&tlmm 108 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&tc9563_resx_n>;
+		pinctrl-names = "default";
+
+		pcie@1,0 {
+			compatible = "pciclass,0604";
+			reg = <0x20800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x3 0xff>;
+			status = "okay";
+		};
+
+		pcie@2,0 {
+			compatible = "pciclass,0604";
+			reg = <0x21000 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x4 0xff>;
+			status = "okay";
+		};
+
+		/* The onboard 10GBASE-R MAC is left to the OS. */
+		pcie@3,0 {
+			compatible = "pciclass,0604";
+			reg = <0x21800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x5 0xff>;
+		};
+	};
+};
+
+&pcie3b {
+	vddpe-3v3-supply = <&vcc_nvme_3v3_duo2>;
+};
+
+&pcie3b_port0 {
+	compatible = "pciclass,0604";
+	reset-gpios = <&tlmm 153 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 149 GPIO_ACTIVE_LOW>;
+};
+
+&tlmm {
+	nvme1_reg_en: nvme1-reg-en-state {
+		pins = "gpio213";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nvme2_reg_en: nvme2-reg-en-state {
+		pins = "gpio212";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nvme4_reg_en: nvme4-reg-en-state {
+		pins = "gpio201";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nvme5_reg_en: nvme5-reg-en-state {
+		pins = "gpio135";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	pcie2b_default: pcie2b-default-state {
+		clkreq-n-pins {
+			pins = "gpio144";
+			function = "pcie2b_clkreq";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		perst-n-pins {
+			pins = "gpio147";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		wake-n-pins {
+			pins = "gpio146";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+
+	qps615_3v3_en: qps615-3v3-en-state {
+		pins = "gpio202";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	tc9563_2_resx_n: tc9563-2-resx-state {
+		pins = "gpio131";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c8_data_clk: qup-i2c8-data-clk-state {
+		pins = "gpio43", "gpio44";
+		function = "qup8";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};

@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+/dts-v1/;
+
+#include "sc8280xp-radxa-common.dtsi"
+#include "sc8280xp-radxa-sd.dtsi"
+
+/ {
+	model = "Radxa DragonBay 4 Pro";
+	compatible = "radxa,dragonbay-4-pro", "radxa,rcore-q8280", "qcom,sc8280xp";
+
+	qps_internal_0p9: regulator-qps-internal-0p9 {
+		compatible = "regulator-fixed";
+		regulator-name = "qps_internal_0p9";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		vin-supply = <&vcc_3v3>;
+	};
+
+	vcc_3v3: regulator-vcc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	vcc_5v_s: regulator-vcc-5v-s {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_5v_s";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&tlmm 159 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <33000>;
+		pinctrl-0 = <&vcc_5v_s_reg_en>;
+		pinctrl-names = "default";
+		regulator-boot-on;
+	};
+
+	/* The second M.2 slot is behind the TC9563. */
+	vcc_nvme2_3v3: regulator-vcc-nvme2-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme2_3v3";
+		regulator-boot-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 158 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1500>;
+		pinctrl-0 = <&nvme2_reg_en>;
+		pinctrl-names = "default";
+	};
+
+	vcc_nvme_3v3: regulator-vcc-nvme-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_nvme_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 135 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1500>;
+		pinctrl-0 = <&nvme_reg_en>;
+		pinctrl-names = "default";
+	};
+
+	/* This regulator is part of the removable UFS module on J17. */
+};
+
+&vph_pwr {
+	regulator-min-microvolt = <4200000>;
+	regulator-max-microvolt = <4200000>;
+};
+
+&apps_rsc {
+	regulators-1 {
+		vreg_l12c: ldo12 {
+			regulator-name = "vreg_l12c";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+	};
+};
+
+&pcie2a {
+	vddpe-3v3-supply = <&vcc_nvme_3v3>;
+};
+
+&pcie2a_port0 {
+	compatible = "pciclass,0604";
+	reset-gpios = <&tlmm 143 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 145 GPIO_ACTIVE_LOW>;
+};
+
+&pcie3a_port0 {
+	reset-gpios = <&tlmm 151 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 148 GPIO_ACTIVE_LOW>;
+
+	pcie@0,0 {
+		compatible = "pci1179,0623";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		ranges;
+		bus-range = <0x2 0xff>;
+		/*
+		 * The Ethernet RX FIFOs overflow while this link exits L1.1/L1.2
+		 * unless the link partner honors PAUSE frames.
+		 */
+		aspm-no-l1ss;
+		vddc-supply = <&qps_internal_0p9>;
+		vdd18-supply = <&vcc_1v8>;
+		vdd09-supply = <&qps_internal_0p9>;
+		vddio1-supply = <&vcc_1v8>;
+		vddio2-supply = <&vcc_1v8>;
+		vddio18-supply = <&vcc_1v8>;
+		i2c-parent = <&i2c21 0x77>;
+		resx-gpios = <&tlmm 108 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&tc9563_resx_n>;
+		pinctrl-names = "default";
+
+		pcie@1,0 {
+			compatible = "pciclass,0604";
+			reg = <0x20800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x3 0xff>;
+			status = "okay";
+		};
+
+		pcie@2,0 {
+			reg = <0x21000 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x4 0xff>;
+			status = "disabled";
+		};
+
+		pcie@3,0 {
+			compatible = "pciclass,0604";
+			reg = <0x21800 0x0 0x0 0x0 0x0>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			ranges;
+			bus-range = <0x5 0xff>;
+
+			tc956x_emac0: pci@0,0 {
+				compatible = "pci1179,0220";
+				reg = <0x50000 0x0 0x0 0x0 0x0>;
+				#address-cells = <3>;
+				#size-cells = <2>;
+				device_type = "pci";
+				ranges;
+				gpio-controller;
+				#gpio-cells = <2>;
+				phy-mode = "sgmii";
+				phy-handle = <&tc956x_emac0_phy>;
+				nvmem-cells = <&mac_addr0>;
+				nvmem-cell-names = "mac-address";
+
+				mdio {
+					compatible = "snps,dwmac-mdio";
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					tc956x_emac0_phy: ethernet-phy@1c {
+						compatible = "ethernet-phy-id004d.d101";
+						reg = <0x1c>;
+						wakeup-gpios = <&tlmm 182 GPIO_ACTIVE_LOW>;
+						reset-gpios = <&tc956x_emac0 0 GPIO_ACTIVE_LOW>;
+						reset-assert-us = <11000>;
+						reset-deassert-us = <70000>;
+						qca,led-mode = <2>;
+						pinctrl-0 = <&eth_phy0_wol_default>;
+						pinctrl-names = "default";
+
+						leds {
+							#address-cells = <1>;
+							#size-cells = <0>;
+
+							/*
+							 * QCA8081 LED polarity is global per PHY,
+							 * so a single LED child is sufficient to
+							 * request active-low polarity.
+							 */
+							led@0 {
+								reg = <0>;
+								active-low;
+							};
+						};
+					};
+				};
+			};
+		};
+	};
+};
+
+&pcie3b {
+	vddpe-3v3-supply = <&vcc_3v3>;
+};
+
+&pcie3b_port0 {
+	reset-gpios = <&tlmm 153 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 149 GPIO_ACTIVE_LOW>;
+};
+
+&tlmm {
+	eth_phy0_wol_default: eth-phy0-wol-default-state {
+		pins = "gpio182";
+		function = "gpio";
+		bias-disable;
+	};
+
+	nvme2_reg_en: nvme2-reg-en-state {
+		pins = "gpio158";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nvme_reg_en: nvme-reg-en-state {
+		pins = "gpio135";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&ufs_mem_hc {
+	vccq2-supply = <&vreg_l12c>;
+	limit-hs-gear = <3>;
+};
