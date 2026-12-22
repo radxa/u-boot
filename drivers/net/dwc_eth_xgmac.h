@@ -248,6 +248,8 @@ struct xgmac_config {
 };
 
 struct xgmac_ops {
+	int (*xgmac_get_dma_addr)(struct udevice *dev, void *buf, size_t len,
+				  dma_addr_t *addr);
 	void (*xgmac_inval_desc)(void *desc);
 	void (*xgmac_flush_desc)(void *desc);
 	void (*xgmac_inval_buffer)(void *buf, size_t size);
@@ -278,6 +280,10 @@ struct xgmac_priv {
 	void *syscon_phy;
 	u32 syscon_phy_regshift;
 	u32 max_speed;
+	dma_addr_t tx_descs_dma;
+	dma_addr_t rx_descs_dma;
+	dma_addr_t tx_buf_dma;
+	dma_addr_t rx_buf_dma;
 	void *tx_descs;
 	void *rx_descs;
 	int tx_desc_idx, rx_desc_idx;

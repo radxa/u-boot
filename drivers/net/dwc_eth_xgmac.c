@@ -16,6 +16,7 @@
 #include <eth_phy.h>
 #include <log.h>
 #include <malloc.h>
+#include <mapmem.h>
 #include <memalign.h>
 #include <miiphy.h>
 #include <net.h>
@@ -29,6 +30,17 @@
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include "dwc_eth_xgmac.h"
+
+static int xgmac_get_dma_addr(struct xgmac_priv *xgmac, void *buf, size_t len,
+			      dma_addr_t *addr)
+{
+	if (xgmac->config->ops->xgmac_get_dma_addr)
+		return xgmac->config->ops->xgmac_get_dma_addr(xgmac->dev, buf,
+							       len, addr);
+
+	*addr = virt_to_phys(buf);
+	return 0;
+}
 
 static void *xgmac_alloc_descs(struct xgmac_priv *xgmac, unsigned int num)
 {
@@ -45,6 +57,13 @@ static struct xgmac_desc *xgmac_get_desc(struct xgmac_priv *xgmac,
 {
 	return (rx ? xgmac->rx_descs : xgmac->tx_descs) +
 	       (num * xgmac->desc_size);
+}
+
+static dma_addr_t xgmac_desc_addr(struct xgmac_priv *xgmac, unsigned int num,
+				  bool rx)
+{
+	return (rx ? xgmac->rx_descs_dma : xgmac->tx_descs_dma) +
+	       num * xgmac->desc_size;
 }
 
 void xgmac_inval_desc_generic(void *desc)
@@ -459,8 +478,8 @@ static int xgmac_start(struct udevice *dev)
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 	int ret, i;
 	u32 val, tx_fifo_sz, rx_fifo_sz, tqs, rqs, pbl;
-	ulong last_rx_desc;
-	ulong desc_pad, address;
+	dma_addr_t address;
+	ulong desc_pad;
 
 	struct xgmac_desc *tx_desc = NULL;
 	struct xgmac_desc *rx_desc = NULL;
@@ -707,8 +726,7 @@ static int xgmac_start(struct udevice *dev)
 	for (i = 0; i < XGMAC_DESCRIPTORS_RX; i++) {
 		rx_desc = (struct xgmac_desc *)xgmac_get_desc(xgmac, i, true);
 
-		address = (uintptr_t)(xgmac->rx_dma_buf +
-					(i * XGMAC_MAX_PACKET_SIZE));
+		address = xgmac->rx_buf_dma + i * XGMAC_MAX_PACKET_SIZE;
 
 		rx_desc->des0 = lower_32_bits(address);
 		rx_desc->des1 = upper_32_bits(address);
@@ -721,14 +739,14 @@ static int xgmac_start(struct udevice *dev)
 						       XGMAC_MAX_PACKET_SIZE);
 	}
 
-	address = (ulong)xgmac_get_desc(xgmac, 0, false);
+	address = xgmac->tx_descs_dma;
 	writel(upper_32_bits(address),
 	       &xgmac->dma_regs->ch0_txdesc_list_haddress);
 	writel(lower_32_bits(address),
 	       &xgmac->dma_regs->ch0_txdesc_list_address);
 	writel(XGMAC_DESCRIPTORS_TX - 1,
 	       &xgmac->dma_regs->ch0_txdesc_ring_length);
-	address = (ulong)xgmac_get_desc(xgmac, 0, true);
+	address = xgmac->rx_descs_dma;
 	writel(upper_32_bits(address),
 	       &xgmac->dma_regs->ch0_rxdesc_list_haddress);
 	writel(lower_32_bits(address),
@@ -753,8 +771,8 @@ static int xgmac_start(struct udevice *dev)
 	 * that's not distinguishable from none of the descriptors being
 	 * available.
 	 */
-	last_rx_desc = (ulong)xgmac_get_desc(xgmac, XGMAC_DESCRIPTORS_RX - 1, true);
-	writel(last_rx_desc, &xgmac->dma_regs->ch0_rxdesc_tail_pointer);
+	address = xgmac_desc_addr(xgmac, XGMAC_DESCRIPTORS_RX - 1, true);
+	writel(lower_32_bits(address), &xgmac->dma_regs->ch0_rxdesc_tail_pointer);
 
 	xgmac->started = true;
 
@@ -846,6 +864,7 @@ static int xgmac_send(struct udevice *dev, void *packet, int length)
 	struct xgmac_priv *xgmac = dev_get_priv(dev);
 	struct xgmac_desc *tx_desc;
 	unsigned long start_time;
+	dma_addr_t address;
 
 	debug("%s(dev=%p, packet=%p, length=%d):\n", __func__, dev, packet,
 	      length);
@@ -860,8 +879,8 @@ static int xgmac_send(struct udevice *dev, void *packet, int length)
 	xgmac->tx_desc_idx++;
 	xgmac->tx_desc_idx %= XGMAC_DESCRIPTORS_TX;
 
-	tx_desc->des0 = lower_32_bits((ulong)xgmac->tx_dma_buf);
-	tx_desc->des1 = upper_32_bits((ulong)xgmac->tx_dma_buf);
+	tx_desc->des0 = lower_32_bits(xgmac->tx_buf_dma);
+	tx_desc->des1 = upper_32_bits(xgmac->tx_buf_dma);
 	tx_desc->des2 = length;
 	/*
 	 * Make sure that if HW sees the _OWN write below, it will see all the
@@ -871,8 +890,8 @@ static int xgmac_send(struct udevice *dev, void *packet, int length)
 	tx_desc->des3 = XGMAC_DESC3_OWN | XGMAC_DESC3_FD | XGMAC_DESC3_LD | length;
 	xgmac->config->ops->xgmac_flush_desc(tx_desc);
 
-	writel((ulong)xgmac_get_desc(xgmac, xgmac->tx_desc_idx, false),
-	       &xgmac->dma_regs->ch0_txdesc_tail_pointer);
+	address = xgmac_desc_addr(xgmac, xgmac->tx_desc_idx, false);
+	writel(lower_32_bits(address), &xgmac->dma_regs->ch0_txdesc_tail_pointer);
 
 	start_time = get_timer(0);
 
@@ -928,7 +947,7 @@ static int xgmac_free_pkt(struct udevice *dev, u8 *packet, int length)
 	u32 idx, idx_mask = xgmac->desc_per_cacheline - 1;
 	uchar *packet_expected;
 	struct xgmac_desc *rx_desc;
-	ulong address;
+	dma_addr_t address;
 
 	debug("%s(packet=%p, length=%d)\n", __func__, packet, length);
 
@@ -953,8 +972,7 @@ static int xgmac_free_pkt(struct udevice *dev, u8 *packet, int length)
 			mb();
 			xgmac->config->ops->xgmac_flush_desc(rx_desc);
 			xgmac->config->ops->xgmac_inval_buffer(packet, length);
-			address = (ulong)(xgmac->rx_dma_buf +
-					(idx * XGMAC_MAX_PACKET_SIZE));
+			address = xgmac->rx_buf_dma + idx * XGMAC_MAX_PACKET_SIZE;
 			rx_desc->des0 = lower_32_bits(address);
 			rx_desc->des1 = upper_32_bits(address);
 			rx_desc->des2 = 0;
@@ -967,7 +985,9 @@ static int xgmac_free_pkt(struct udevice *dev, u8 *packet, int length)
 			rx_desc->des3 = XGMAC_DESC3_OWN;
 			xgmac->config->ops->xgmac_flush_desc(rx_desc);
 		}
-		writel((ulong)rx_desc, &xgmac->dma_regs->ch0_rxdesc_tail_pointer);
+		address = xgmac_desc_addr(xgmac, xgmac->rx_desc_idx, true);
+		writel(lower_32_bits(address),
+		       &xgmac->dma_regs->ch0_rxdesc_tail_pointer);
 	}
 
 	xgmac->rx_desc_idx++;
@@ -1029,6 +1049,29 @@ static int xgmac_probe_resources_core(struct udevice *dev)
 		goto err_free_tx_dma_buf;
 	}
 	debug("%s: rx_dma_buf=%p\n", __func__, xgmac->rx_dma_buf);
+
+	/* Cache maintenance uses CPU pointers, descriptors use bus addresses. */
+	ret = xgmac_get_dma_addr(xgmac, xgmac->tx_descs,
+				 xgmac->desc_size * XGMAC_DESCRIPTORS_TX,
+				 &xgmac->tx_descs_dma);
+	if (ret)
+		goto err_free_rx_dma_buf;
+
+	ret = xgmac_get_dma_addr(xgmac, xgmac->rx_descs,
+				 xgmac->desc_size * XGMAC_DESCRIPTORS_RX,
+				 &xgmac->rx_descs_dma);
+	if (ret)
+		goto err_free_rx_dma_buf;
+
+	ret = xgmac_get_dma_addr(xgmac, xgmac->tx_dma_buf, XGMAC_MAX_PACKET_SIZE,
+				 &xgmac->tx_buf_dma);
+	if (ret)
+		goto err_free_rx_dma_buf;
+
+	ret = xgmac_get_dma_addr(xgmac, xgmac->rx_dma_buf, XGMAC_RX_BUFFER_SIZE,
+				 &xgmac->rx_buf_dma);
+	if (ret)
+		goto err_free_rx_dma_buf;
 
 	xgmac->rx_pkt = malloc(XGMAC_MAX_PACKET_SIZE);
 	if (!xgmac->rx_pkt) {
