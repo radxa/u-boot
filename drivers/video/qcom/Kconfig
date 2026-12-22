@@ -8,3 +8,14 @@ config VIDEO_QCOM
 	help
 	  Provide a boot console using a single linear RGB plane on the
 	  primary SC8280XP display subsystem. Enable an output driver too.
+
+config VIDEO_QCOM_DP
+	bool "Qualcomm standalone DisplayPort transmitter"
+	depends on VIDEO_QCOM && PHY && DM_REGULATOR && VIDEO_BRIDGE
+	select PHY_QCOM_DP
+	help
+	  Drive DP2 through a four-lane link to an external bridge.
+	  The boot console uses uncompressed 8-bit RGB, up to 1080p60.
+
+config VIDEO_QCOM_DP_MODES
+	def_bool VIDEO_QCOM_DP || (SANDBOX && UT_DM && I2C_EDID)

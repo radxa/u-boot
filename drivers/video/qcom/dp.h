@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef __QCOM_DP_H
+#define __QCOM_DP_H
+
+#include <clk.h>
+#include <fdtdec.h>
+#include <generic-phy.h>
+#include <phy-dp.h>
+
+/* Four RBR lanes carry up to 216 Mpixel/s of uncompressed RGB888. */
+#define DP_LANES	4
+#define DP_LINK_HZ	162000000
+
+struct qcom_dp {
+	void __iomem *ahb;
+	void __iomem *aux;
+	void __iomem *link;
+	void __iomem *p0;
+	struct phy phy;
+	struct clk iface;
+	struct clk aux_clk;
+	struct clk link_clk;
+	struct clk link_iface;
+	struct clk pixel;
+	u8 caps[16];
+	bool streaming;
+};
+
+int qcom_dp_aux_init(struct qcom_dp *dp);
+void qcom_dp_aux_exit(struct qcom_dp *dp);
+int qcom_dp_read_edid(struct udevice *dev, u8 *buf, int size);
+int qcom_dp_read(struct qcom_dp *dp, u32 addr, u8 *buf, int len);
+int qcom_dp_write(struct qcom_dp *dp, u32 addr, const u8 *buf, int len);
+void qcom_dp_choose_mode(u8 *edid, int size, struct display_timing *timing);
+int qcom_dp_start(struct qcom_dp *dp, const struct display_timing *timing);
+void qcom_dp_stop(struct qcom_dp *dp);
+
+#endif
