@@ -70,6 +70,25 @@ be done by U-Boot now:
   kept by the ``uefisecapp`` trusted application, which U-Boot starts from
   the ``TZAPPS`` partition. The store is shared with the vendor firmware.
 
+Q8B boot flash and QUP firmware with TF-A
+-----------------------------------------
+
+Build BL31 for ``makena_radxa`` with ``QTI_STORAGE=1`` and use
+``qcom_sc8280xp_tfa_defconfig`` for BL33. BL31 drives the boot SPI NOR.
+U-Boot accesses it through the Qualcomm SCM storage interface. Run
+``part list tzflash 0`` to inspect the GPT. The block size is 4096 bytes.
+
+U-Boot finds the QUP partition by its type GUID and loads the matching
+firmware into serial engines that still need it. On this boot chain the
+engines are accessible without the vendor PAS handoff. Use ``i2c bus``
+to check the resulting devices. The EFI variable service is unavailable
+and the environment stays in RAM.
+
+BL31 is read-only by default. A development build with
+``QTI_STORAGE_WRITE=1`` permits updates outside the protected ranges.
+Raw writes can damage the bootloader or partition table. Keep a verified
+backup and a working EDL recovery path.
+
 Q8B boot console with TF-A
 --------------------------
 
