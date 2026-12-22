@@ -355,7 +355,7 @@ static int qcom_pcie_init_port(struct udevice *dev)
 
 	for (vreg = 0; vreg < NUM_SUPPLIES; ++vreg) {
 		ret = regulator_set_enable(priv->vregs[vreg], true);
-		if (ret && ret != -ENOSYS)
+		if (ret && ret != -ENOSYS && ret != -EALREADY)
 			dev_warn(dev, "failed to enable regulator %d (%d)\n", vreg, ret);
 	}
 
