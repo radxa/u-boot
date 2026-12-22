@@ -70,8 +70,32 @@ be done by U-Boot now:
   kept by the ``uefisecapp`` trusted application, which U-Boot starts from
   the ``TZAPPS`` partition. The store is shared with the vendor firmware.
 
+Q8B boot console with TF-A
+--------------------------
+
+The separate ``qcom_sc8280xp_tfa_defconfig`` target builds U-Boot as BL33
+for TF-A. On the Radxa Dragon Q8B this target enables a video console on
+the HDMI connector. Connect the display before boot. The serial console
+remains available, including when the bridge does not report a sink.
+
+The MDSS0 driver uses one XRGB8888 plane and sends RGB at eight bits per
+component over DP2 to the onboard CH7218A bridge. It chooses 1920x1080
+or 1280x720 at 60 Hz from EDID, preferring the larger mode. If neither
+mode is advertised or EDID cannot be read, it uses 640x480 at 60 Hz.
+The DP link uses four lanes at 1.62 Gbit/s per lane.
+
+To verify the console, check that ``coninfo`` lists ``vidconsole`` as an
+output and run ``echo Q8B`` at the U-Boot prompt. The startup banner
+lists the requested consoles even when only serial is active.
+Use ``setenv stdout serial`` for serial-only command output.
+U-Boot stops scanout before the OS takes over the display and SMMU.
+The OS needs its own display driver.
+
 Limitations
 -----------
 
 - USB works at high-speed only, there are no drivers for the SuperSpeed PHYs.
-- No Ethernet, display or audio support.
+- No Ethernet or audio support.
+- The vendor firmware target leaves display support disabled. The TF-A
+  target supports the onboard HDMI path only. USB-C display output, DSI,
+  hotplug after boot and compressed modes are unsupported.
