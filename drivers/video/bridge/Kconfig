@@ -74,3 +74,10 @@ config VIDEO_BRIDGE_SAMSUNG_CMC623
 	help
 	  Samsung CMC623 image converter chip driver.
 	  Found in several Samsung devices such as N1
+
+config VIDEO_BRIDGE_CH7218A
+	bool "Chrontel CH7218A DisplayPort to HDMI bridge"
+	depends on VIDEO_BRIDGE && DM_REGULATOR
+	help
+	  Power up the autonomous CH7218A bridge before probing its DP input.
+	  The bridge supplies HPD and EDID without a host programming bus.
