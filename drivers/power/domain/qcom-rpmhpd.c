@@ -21,12 +21,13 @@
  * @dev:                rpmh power domain controller device
  * @pd:                 generic_pm_domain corresponding to the power domain
  * @parent:             generic_pm_domain corresponding to the parent's power domain
- * @enable_corner:      lowest non-zero corner
+ * @min_level:          minimum voltage level needed by boot-time consumers
+ * @enable_corner:      lowest non-zero corner satisfying min_level
  * @level:              An array of level (vlvl) to corner (hlvl) mappings
  *                      derived from cmd-db
  * @level_count:        Number of levels supported by the power domain. max
  *                      being 16 (0 - 15)
- * @enabled:            true if the power domain is enabled
+ * @users:              number of consumers holding this domain on
  * @res_name:           Resource name used for cmd-db lookup
  * @addr:               Resource address as looped up using resource name from
  * @skip_retention_level: Indicate that retention level should not be used for the power domain
@@ -35,10 +36,11 @@ struct rpmhpd {
 	struct udevice	*dev;
 	struct power_domain pd;
 	struct power_domain *parent;
+	unsigned int	min_level;
 	unsigned int	enable_corner;
 	u32		level[RPMH_ARC_MAX_LEVELS];
 	size_t		level_count;
-	bool		enabled;
+	unsigned int	users;
 	const char	*res_name;
 	u32		addr;
 	bool		skip_retention_level;
@@ -70,6 +72,25 @@ static const struct rpmhpd_desc sa8775p_desc = {
 	.num_pds = ARRAY_SIZE(sa8775p_rpmhpds),
 };
 
+/*
+ * The SC8280XP display pipeline needs SVS for a 270 MHz DP link clock.
+ * Select a level, not a hardware corner number, as the mapping is SoC
+ * specific and supplied by the command database.
+ */
+static struct rpmhpd sc8280xp_mmcx = {
+	.res_name = "mmcx.lvl",
+	.min_level = RPMH_REGULATOR_LEVEL_SVS,
+};
+
+static struct rpmhpd *sc8280xp_rpmhpds[] = {
+	[SC8280XP_MMCX] = &sc8280xp_mmcx,
+};
+
+static const struct rpmhpd_desc sc8280xp_desc = {
+	.rpmhpds = sc8280xp_rpmhpds,
+	.num_pds = ARRAY_SIZE(sc8280xp_rpmhpds),
+};
+
 /* stub RPMH power domains mapped for unsupported platforms */
 static struct rpmhpd *stub_rpmhpds[] = {};
 
@@ -89,7 +110,7 @@ static const struct udevice_id rpmhpd_match_table[] = {
 	{ .compatible = "qcom,sc7180-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sc7280-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sc8180x-rpmhpd", .data = (ulong)&stub_desc },
-	{ .compatible = "qcom,sc8280xp-rpmhpd", .data = (ulong)&stub_desc },
+	{ .compatible = "qcom,sc8280xp-rpmhpd", .data = (ulong)&sc8280xp_desc },
 	{ .compatible = "qcom,sdm670-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sdm845-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sdx55-rpmhpd", .data = (ulong)&stub_desc},
@@ -146,12 +167,17 @@ static int rpmhpd_power_on(struct power_domain *pd)
 
 	curr_rpmhpd = rpmhpds[pd->id];
 
+	if (curr_rpmhpd->users) {
+		curr_rpmhpd->users++;
+		return 0;
+	}
+
 	corner = curr_rpmhpd->enable_corner;
 
 	ret = rpmhpd_send_corner(curr_rpmhpd, RPMH_ACTIVE_ONLY_STATE, corner,
 				 false);
 	if (!ret)
-		curr_rpmhpd->enabled = true;
+		curr_rpmhpd->users++;
 
 	return ret;
 }
@@ -182,12 +208,19 @@ static int rpmhpd_power_off(struct power_domain *pd)
 
 	curr_rpmhpd = rpmhpds[pd->id];
 
+	if (!curr_rpmhpd->users)
+		return 0;
+	if (curr_rpmhpd->users > 1) {
+		curr_rpmhpd->users--;
+		return 0;
+	}
+
 	corner = 0;
 
 	ret = rpmhpd_send_corner(curr_rpmhpd, RPMH_ACTIVE_ONLY_STATE, corner,
 				 false);
 	if (!ret)
-		curr_rpmhpd->enabled = false;
+		curr_rpmhpd->users--;
 
 	return ret;
 }
@@ -213,10 +246,6 @@ static int rpmhpd_update_level_mapping(struct rpmhpd *rpmhpd)
 
 		rpmhpd->level[i] = buf[i];
 
-		/* Remember the first corner with non-zero level */
-		if (!rpmhpd->level[rpmhpd->enable_corner] && rpmhpd->level[i])
-			rpmhpd->enable_corner = i;
-
 		/*
 		 * The AUX data may be zero padded. These 0 valued entries at
 		 * the end of the map must be ignored.
@@ -229,7 +258,14 @@ static int rpmhpd_update_level_mapping(struct rpmhpd *rpmhpd)
 		      rpmhpd->level[i]);
 	}
 
-	return 0;
+	for (i = 0; i < rpmhpd->level_count; i++) {
+		if (rpmhpd->level[i] && rpmhpd->level[i] >= rpmhpd->min_level) {
+			rpmhpd->enable_corner = i;
+			return 0;
+		}
+	}
+
+	return -ERANGE;
 }
 
 static int rpmhpd_probe(struct udevice *dev)
