@@ -21,16 +21,90 @@ image.
 Supported boards
 ----------------
 
-- Radxa Dragon Q8B (``sc8280xp-radxa-dragon-q8b``)
+Both SC8280XP configurations build one image for three Radxa boards.
+Radxa XBL Loader reads the SKU from the EEPROM and publishes the platform
+subtype in SMEM item 137. U-Boot uses it to select the control tree before
+probing any board-specific peripherals.
 
-Building
---------
+========  ===================  ===================================
+Subtype   Board                Control tree
+========  ===================  ===================================
+0x20      Dragon Q8B           sc8280xp-radxa-dragon-q8b
+0x21      DragonStation 6      sc8280xp-radxa-dragonstation-6
+0x22      DragonBay 4 Pro      sc8280xp-radxa-dragonbay-4-pro
+========  ===================  ===================================
+
+Keep the serial recovery tree first in ``CONFIG_OF_LIST``. It is the
+default FIT configuration when the subtype is unavailable or unrecognised.
+Recovery stops at the prompt and leaves PCIe and board regulators alone.
+A working SMEM RAM map is still required. If XBL retains a valid CDT
+subtype after an EEPROM error, U-Boot will use that subtype.
+
+DragonStation 6 has two TC9563 switches. The 10GBASE-R interfaces on
+the carriers are left to the OS.
+
+OS device trees
+---------------
+
+Supply complete, compiled OS trees from a separate build. With TF-A,
+Linux owns the PCIe SMMU and needs the SC8280XP EL2 overlay. With
+vendor TZ use the base DTBs. Each input must have a unique first root
+compatible matching the control tree. Record the Linux revision with
+the firmware release.
+
+For example, build the three EL2 DTBs in a configured Linux build tree
+with overlay symbols enabled. The following commands assume Bash,
+an absolute Linux source path in ``LINUX`` and its build directory in
+``KOUT``.
+
+.. code-block:: bash
+
+  export CROSS_COMPILE=aarch64-linux-gnu-
+  make -C "$LINUX" O="$KOUT" ARCH=arm64 DTC_FLAGS=-@ \
+      qcom/sc8280xp-radxa-{dragon-q8b,dragonstation-6,dragonbay-4-pro}.dtb \
+      qcom/sc8280xp-el2.dtbo
+  dt="$KOUT/arch/arm64/boot/dts/qcom"
+  for board in dragon-q8b dragonstation-6 dragonbay-4-pro; do
+      base="$dt/sc8280xp-radxa-$board"
+      fdtoverlay -i "$base.dtb" -o "$base-el2.dtb" "$dt/sc8280xp-el2.dtbo"
+  done
+
+Use the U-Boot host tools and the device-tree compiler tools to package
+the OS trees. The commands below embed a second FIT in BL33. Pass the
+resulting ``u-boot.bin`` to the Makena TF-A XBL Core build as ``BL33``.
+The XBL Core size check applies to the entire payload.
+
+.. code-block:: bash
+
+  make O=.output qcom_sc8280xp_tfa_defconfig
+  make O=.output -j$(nproc) tools
+  tools/qcom/mkosdtbs.py --mkimage .output/tools/mkimage \
+      -o "$PWD/.output/os-dtbs.itb" \
+      "$dt"/sc8280xp-radxa-{dragon-q8b,dragonstation-6,dragonbay-4-pro}-el2.dtb
+  make O=.output -j$(nproc) OS_DTB_FIT="$PWD/.output/os-dtbs.itb"
+
+Pass ``OS_DTB_FIT`` on every build that should include a firmware default.
+Without it U-Boot can still load an OS-supplied tree. After relocation
+U-Boot checks the selected image's SHA-256 digest, decompresses it into
+a private buffer and checks the root compatible. A missing or invalid
+image leaves ``fdt_addr`` unset. EFI and extlinux never automatically
+substitute the control tree at ``fdtcontroladdr``.
+
+An explicit EFI DTB or extlinux ``FDT`` takes priority. EFI also searches
+the boot filesystem for ``fdtfile`` (for example under ``/dtb/``).
+Extlinux can use ``FDTDIR`` for the same purpose. The name on Q8B at EL2
+is ``qcom/sc8280xp-radxa-dragon-q8b-el2.dtb``. At EL1 the filename omits
+``-el2``. For manual boots use ``fdt_addr`` as the third argument of ``booti``
+or load an override at ``fdt_addr_r``. The two buffers are independent.
+
+Building for vendor TZ
+----------------------
 
 .. code-block:: bash
 
   $ export CROSS_COMPILE=<aarch64 toolchain prefix>
   $ make O=.output qcom_sc8280xp_defconfig
-  $ make O=.output -j$(nproc)
+  $ make O=.output -j$(nproc) OS_DTB_FIT=/path/to/vendor-tz-os-dtbs.itb
 
 Then replace the XBL Core segment of the ``xbl.elf`` the board currently
 runs (it can be read back from the ``XBL`` partition) with ``u-boot.bin``:
