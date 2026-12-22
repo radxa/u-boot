@@ -12,6 +12,7 @@
 #include <dm/devres.h>
 #include <generic-phy.h>
 #include <malloc.h>
+#include <phy-pcie.h>
 #include <reset.h>
 #include <power/regulator.h>
 #include <soc/qcom/scm.h>
@@ -731,6 +732,8 @@ struct qmp_pcie_priv {
 	void __iomem *ln_shrd;
 	/* Second pair of lanes of a x4 PHY, shared with another controller */
 	void __iomem *port_b;
+	phys_addr_t tcsr_4ln_addr;
+	u32 tcsr_4ln_mask;
 	bool tcsr_4ln_config;
 
 	struct clk *clks;
@@ -1329,7 +1332,6 @@ static int qmp_pcie_parse_4ln(struct udevice *dev, struct qmp_pcie_priv *qmp)
 	struct ofnode_phandle_args args;
 	struct resource res;
 	fdt_addr_t tcsr;
-	u32 val;
 	int ret;
 
 	if (qmp->cfg->lanes < 4)
@@ -1350,24 +1352,42 @@ static int qmp_pcie_parse_4ln(struct udevice *dev, struct qmp_pcie_priv *qmp)
 	}
 	qmp->port_b = (void __iomem *)res.start;
 
-	tcsr += args.args[0];
-	val = readl(tcsr);
+	qmp->tcsr_4ln_addr = tcsr + args.args[0];
+	qmp->tcsr_4ln_mask = BIT(args.args[1]);
+	qmp->tcsr_4ln_config = !!(readl(qmp->tcsr_4ln_addr) & qmp->tcsr_4ln_mask);
 
-	/*
-	 * An enabled x4 PHY means the board routes all four lanes to this
-	 * port. The vendor firmware selects them before handing over, do the
-	 * same when we are that firmware. The register can only be written
-	 * by the secure world on our behalf.
-	 */
-	if (!(val & BIT(args.args[1])) && CONFIG_IS_ENABLED(QCOM_SCM)) {
-		ret = qcom_scm_io_writel(tcsr, val | BIT(args.args[1]));
+	return 0;
+}
+
+static int qmp_pcie_configure_lanes(struct phy *phy, void *params)
+{
+	struct qmp_pcie_priv *qmp = dev_get_priv(phy->dev);
+	const struct phy_configure_opts_pcie *opts = params;
+	u32 mask = qmp->tcsr_4ln_mask;
+	u32 old, val;
+	int ret;
+
+	if (!mask)
+		return 0;
+
+	if (opts->lanes != 2 && opts->lanes != 4)
+		return -EINVAL;
+
+	/* In split mode the other controller owns the second pair of lanes. */
+	old = readl(qmp->tcsr_4ln_addr);
+	val = opts->lanes == 4 ? old | mask : old & ~mask;
+	if (old != val) {
+		if (!CONFIG_IS_ENABLED(QCOM_SCM))
+			return -EOPNOTSUPP;
+
+		ret = qcom_scm_io_writel(qmp->tcsr_4ln_addr, val);
 		if (ret)
-			dev_dbg(dev, "failed to select 4 lanes: %d\n", ret);
-		val = readl(tcsr);
+			return ret;
+		if ((readl(qmp->tcsr_4ln_addr) ^ val) & mask)
+			return -EIO;
 	}
 
-	qmp->tcsr_4ln_config = !!(val & BIT(args.args[1]));
-	dev_dbg(dev, "%d lanes selected\n", qmp->tcsr_4ln_config ? 4 : 2);
+	qmp->tcsr_4ln_config = opts->lanes == 4;
 
 	return 0;
 }
@@ -1444,6 +1464,7 @@ static int qmp_pcie_probe(struct udevice *dev)
 }
 
 static struct phy_ops qmp_pcie_ops = {
+	.configure = qmp_pcie_configure_lanes,
 	.power_on = qmp_pcie_power_on,
 	.power_off = qmp_pcie_power_off,
 };
