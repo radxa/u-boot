@@ -32,9 +32,8 @@ static int qcom_icc_set(struct icc_node *src, struct icc_node *dst)
 		node = src;
 
 	qp = to_qcom_provider(node->dev->parent);
-	qcom_icc_bcm_voter_commit(qp->voter);
 
-	return 0;
+	return qcom_icc_bcm_voter_commit(qp->voter);
 }
 
 static int qcom_icc_aggregate(struct icc_node *node, u32 tag, u32 avg_bw,
