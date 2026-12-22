@@ -509,7 +509,12 @@ static int geni_i2c_probe(struct udevice *dev)
 	proto >>= FW_REV_PROTOCOL_SHFT;
 
 	if (proto == GENI_SE_INVALID_PROTO) {
-		qcom_geni_load_firmware(geni->base, dev);
+		ret = qcom_geni_load_firmware(geni->base, dev);
+		if (ret) {
+			geni_i2c_disable_clocks(dev, geni);
+			return ret;
+		}
+
 		proto = readl(geni->base + GENI_FW_REVISION_RO);
 		proto &= FW_REV_PROTOCOL_MSK;
 		proto >>= FW_REV_PROTOCOL_SHFT;
