@@ -27,6 +27,14 @@ config OF_CONTROL
 	  This feature provides for run-time configuration of U-Boot
 	  via a flattened device tree.
 
+config OF_NO_CONTROL_FDT_FALLBACK
+	bool "Keep the control device tree private to U-Boot"
+	depends on OF_CONTROL
+	help
+	  Disable the automatic fallback to fdtcontroladdr in EFI and PXE
+	  when the control tree only describes bootloader peripherals.
+	  Boards can provide an independent default OS tree via fdt_addr.
+
 config OF_REAL
 	bool
 	help

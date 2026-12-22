@@ -785,7 +785,8 @@ int label_boot(struct pxe_context *ctx, struct pxe_label *label)
 	kernel_addr_r = genimg_get_kernel_addr(kernel_addr);
 	buf = map_sysmem(kernel_addr_r, 0);
 
-	if (!bootm_argv[3] && genimg_get_format(buf) != IMAGE_FORMAT_FIT) {
+	if (!IS_ENABLED(CONFIG_OF_NO_CONTROL_FDT_FALLBACK) &&
+	    !bootm_argv[3] && genimg_get_format(buf) != IMAGE_FORMAT_FIT) {
 		if (IS_ENABLED(CONFIG_SUPPORT_PASSING_ATAGS)) {
 			if (strcmp("-", label->fdt))
 				bootm_argv[3] = env_get("fdtcontroladdr");

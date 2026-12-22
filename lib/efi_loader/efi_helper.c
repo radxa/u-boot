@@ -531,7 +531,8 @@ void *efi_get_configuration_table(const efi_guid_t *guid)
  * If fdt is not EFI_FDT_USE_INTERNAL, the device tree located at that memory
  * address will be installed as configuration table, otherwise the device
  * tree located at the address indicated by environment variable fdt_addr or as
- * fallback fdtcontroladdr will be used.
+ * fallback fdtcontroladdr will be used, unless OF_NO_CONTROL_FDT_FALLBACK
+ * disables the latter.
  *
  * On architectures using ACPI tables device trees shall not be installed as
  * configuration table.
@@ -560,13 +561,11 @@ efi_status_t efi_install_fdt(void *fdt)
 
 		/* Check if there is a hardware device tree */
 		fdt_opt = env_get("fdt_addr");
-		/* Use our own device tree as fallback */
-		if (!fdt_opt) {
+		if (!fdt_opt && !IS_ENABLED(CONFIG_OF_NO_CONTROL_FDT_FALLBACK))
 			fdt_opt = env_get("fdtcontroladdr");
-			if (!fdt_opt) {
-				log_err("need device tree\n");
-				return EFI_NOT_FOUND;
-			}
+		if (!fdt_opt) {
+			log_err("need device tree\n");
+			return EFI_NOT_FOUND;
 		}
 		fdt_addr = hextoul(fdt_opt, NULL);
 		if (!fdt_addr) {

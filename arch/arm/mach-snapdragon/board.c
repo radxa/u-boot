@@ -440,7 +440,6 @@ int board_late_init(void)
 {
 	u32 status = 0, fdt_status = 0;
 	phys_addr_t addr;
-	struct fdt_header *fdt_blob = (struct fdt_header *)gd->fdt_blob;
 	int ret;
 
 	/* We need to be fairly conservative here as we support boards with just 1G of TOTAL RAM */
@@ -469,8 +468,13 @@ int board_late_init(void)
 		status |= env_set_hex("loadaddr", addr);
 	}
 
-	fdt_status |= !lmb_alloc(SZ_2M, &addr) ?
-		env_set_hex("fdt_addr_r", addr) : 1;
+	/* EFI bootflows can load external device trees up to 4 MiB. */
+	fdt_status = lmb_alloc(SZ_4M, &addr);
+	if (!fdt_status) {
+		fdt_status = env_set_hex("fdt_addr_r", addr);
+		if (!IS_ENABLED(CONFIG_OF_NO_CONTROL_FDT_FALLBACK))
+			memcpy((void *)addr, gd->fdt_blob, fdt_totalsize(gd->fdt_blob));
+	}
 
 	if (IS_ENABLED(CONFIG_OF_LIBFDT_OVERLAY)) {
 		status |= !lmb_alloc(SZ_1M, &addr) ?
@@ -479,14 +483,6 @@ int board_late_init(void)
 
 	if (status || fdt_status)
 		log_warning("%s: Failed to set run time variables\n", __func__);
-
-	/* By default copy U-Boots FDT, it will be used as a fallback */
-	if (fdt_status)
-		log_warning("%s: Failed to reserve memory for copying FDT\n",
-			    __func__);
-	else
-		memcpy((void *)addr, (void *)gd->fdt_blob,
-		       fdt32_to_cpu(fdt_blob->totalsize));
 
 	/* Initialise SMEM if it wasn't done already and ensure it's memory is mapped */
 	qcom_smem_init();
