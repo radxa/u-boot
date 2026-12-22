@@ -21,6 +21,23 @@ static int dm_test_pci_base(struct unit_test_state *uts)
 }
 DM_TEST(dm_test_pci_base, UTF_SCAN_PDATA | UTF_SCAN_FDT);
 
+/* Skip a disabled bridge, but still probe endpoints and unlisted slots. */
+static int dm_test_pci_disabled_bridge(struct unit_test_state *uts)
+{
+	struct udevice *bus;
+	u32 slots;
+
+	ut_assertok(uclass_get_device_by_seq(UCLASS_PCI, 1, &bus));
+	slots = sandbox_pci_get_probed_slots(bus);
+	ut_assert(!(slots & BIT(1)));
+	ut_assert(slots & BIT(2));
+	ut_assert(slots & BIT(3));
+
+	return 0;
+}
+
+DM_TEST(dm_test_pci_disabled_bridge, UTF_SCAN_PDATA | UTF_SCAN_FDT);
+
 /* Test that sandbox PCI bus numbering and device works correctly */
 static int dm_test_pci_busdev(struct unit_test_state *uts)
 {

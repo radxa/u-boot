@@ -8,6 +8,7 @@
 #include <fdtdec.h>
 #include <log.h>
 #include <pci.h>
+#include <asm/test.h>
 
 #define FDT_DEV_INFO_CELLS	4
 #define FDT_DEV_INFO_SIZE	(FDT_DEV_INFO_CELLS * sizeof(u32))
@@ -15,11 +16,19 @@
 #define SANDBOX_PCI_DEVFN(d, f)	((d << 3) | f)
 
 struct sandbox_pci_priv {
+	u32 probed_slots;
 	struct {
 		u16 vendor;
 		u16 device;
 	} vendev[256];
 };
+
+u32 sandbox_pci_get_probed_slots(const struct udevice *bus)
+{
+	struct sandbox_pci_priv *priv = dev_get_priv(bus);
+
+	return priv->probed_slots;
+}
 
 static int sandbox_pci_write_config(struct udevice *bus, pci_dev_t devfn,
 				    uint offset, ulong value,
@@ -47,6 +56,9 @@ static int sandbox_pci_read_config(const struct udevice *bus, pci_dev_t devfn,
 	struct udevice *container, *emul;
 	struct sandbox_pci_priv *priv = dev_get_priv(bus);
 	int ret;
+
+	if (offset == PCI_VENDOR_ID)
+		priv->probed_slots |= BIT(PCI_DEV(devfn));
 
 	/* Prepare the default response */
 	*valuep = pci_get_ff(size);

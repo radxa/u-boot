@@ -268,6 +268,14 @@ int sandbox_get_pch_spi_protect(struct udevice *dev);
 int sandbox_get_pci_ep_irq_count(struct udevice *dev);
 
 /**
+ * sandbox_pci_get_probed_slots() - Get the slots probed on a PCI bus
+ * @bus: Sandbox PCI host controller
+ *
+ * Return: Bit mask of slots that received a Vendor ID read
+ */
+u32 sandbox_pci_get_probed_slots(const struct udevice *bus);
+
+/**
  * sandbox_pci_read_bar() - Read the BAR value for a read_config operation
  *
  * This is used in PCI emulators to read a base address reset. This has special
