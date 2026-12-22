@@ -13,6 +13,7 @@
 #include <soc/qcom/scm.h>
 #include <dm/device-internal.h>
 #include <dm/lists.h>
+#include <dm/uclass-internal.h>
 #include <elf.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
@@ -472,32 +473,47 @@ static int geni_se_of_to_plat(struct udevice *dev)
 
 #define QUPFW_PART_TYPE_GUID "21d1219f-2ed1-4ab4-930a-41a16ae75f7f"
 
-static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part_info)
+static int qupfw_partition(struct udevice *dev, struct disk_partition *part)
 {
-	struct blk_desc *desc;
-	int ret, partnum;
+	struct blk_desc *desc = dev_get_uclass_plat(dev);
+	int i;
+
+	if (!desc || desc->part_type == PART_TYPE_UNKNOWN)
+		return -ENOENT;
+
+	for (i = 1; !part_get_info(desc, i, part); i++) {
+		if (!strcmp(part->type_guid, QUPFW_PART_TYPE_GUID))
+			return 0;
+	}
+
+	return -ENOENT;
+}
+
+static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part)
+{
+	struct udevice *storage;
+	int ret;
 
 	/*
-	 * The boot flash may only be reachable through TrustZone, in which
-	 * case its block device shows up once the storage service was probed.
+	 * When the boot NOR is present, take QUP firmware from that device.
+	 * The order of the other block devices depends on probe order.
 	 */
-	if (IS_ENABLED(CONFIG_QCOM_TZ_STORAGE))
-		uclass_probe_all(UCLASS_FIRMWARE);
+	if (IS_ENABLED(CONFIG_QCOM_TZ_STORAGE) &&
+	    !uclass_find_device_by_name(UCLASS_FIRMWARE, "tz-storage", &storage)) {
+		ret = device_probe(storage);
+		if (ret)
+			return ret;
+
+		ret = blk_get_from_parent(storage, blk_dev);
+		if (ret)
+			return ret;
+
+		return qupfw_partition(*blk_dev, part);
+	}
 
 	uclass_foreach_dev_probe(UCLASS_BLK, *blk_dev) {
-		if (device_get_uclass_id(*blk_dev) != UCLASS_BLK)
-			continue;
-
-		desc = dev_get_uclass_plat(*blk_dev);
-		if (!desc || desc->part_type == PART_TYPE_UNKNOWN)
-			continue;
-		for (partnum = 1;; partnum++) {
-			ret = part_get_info(desc, partnum, part_info);
-			if (ret)
-				break;
-			if (!strcmp(part_info->type_guid, QUPFW_PART_TYPE_GUID))
-				return 0;
-		}
+		if (!qupfw_partition(*blk_dev, part))
+			return 0;
 	}
 
 	return -ENOENT;
