@@ -6,6 +6,12 @@
 #include "sc8280xp-radxa-base.dtsi"
 
 / {
+	sysinfo {
+		compatible = "radxa,sc8280xp-sysinfo";
+		nvmem-cells = <&board_info>;
+		nvmem-cell-names = "board-info";
+	};
+
 	vcc_1v8: regulator-vcc-1v8 {
 		compatible = "regulator-fixed";
 
@@ -307,6 +313,10 @@
 			compatible = "fixed-layout";
 			#address-cells = <1>;
 			#size-cells = <1>;
+
+			board_info: board-info@0 {
+				reg = <0x0 0x100>;
+			};
 
 			mac_addr0: mac-address@9e {
 				reg = <0x9e 0x6>;

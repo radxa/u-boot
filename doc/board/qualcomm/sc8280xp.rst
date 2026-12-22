@@ -43,6 +43,24 @@ subtype after an EEPROM error, U-Boot will use that subtype.
 DragonStation 6 has two TC9563 switches. The 10GBASE-R interfaces on
 the carriers are left to the OS.
 
+SMBIOS
+------
+
+The ``smbios`` command displays the tables published to EFI applications.
+The system product name comes from the selected control tree. The system
+SKU and baseboard product name use the full EEPROM SKU. The system,
+baseboard and chassis share the BOM version and factory serial number.
+
+U-Boot validates the RADX header and all three atom checksums before
+using the EEPROM fields. If this fails, SMBIOS retains the model from
+the control tree and falls back to ``serial#`` for the system serial.
+The system UUID is derived from the SoC serial in SMEM using the same
+algorithm as the vendor UEFI.
+
+Boot Linux via its EFI stub or an EFI loader to read these tables with
+``dmidecode`` or in ``/sys/class/dmi/id``. A direct ``booti`` handoff does
+not pass the EFI configuration tables to Linux.
+
 OS device trees
 ---------------
 
