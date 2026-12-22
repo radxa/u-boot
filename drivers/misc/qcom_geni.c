@@ -37,9 +37,9 @@ struct qup_se_rsc {
 struct geni_se_plat {
 	bool need_firmware_load;
 	bool is_mini_core;
+	const void *fw;
+	size_t fw_size;
 };
-
-static int qcom_geni_fw_initialise(void);
 
 /**
  * geni_enable_interrupts() Enable interrupts.
@@ -84,7 +84,7 @@ static void geni_enable_interrupts(struct qup_se_rsc *rsc)
  *
  * Return: None.
  */
-static void geni_flash_fw_revision(struct qup_se_rsc *rsc, struct elf_se_hdr *hdr)
+static void geni_flash_fw_revision(struct qup_se_rsc *rsc, const struct elf_se_hdr *hdr)
 {
 	u32 reg_value;
 
@@ -168,28 +168,27 @@ static void geni_config_common_control(struct qup_se_rsc *rsc)
 		       COMMON_CSR_SLV_CLK_CGC_ON_BMASK);
 }
 
-static int load_se_firmware(struct qup_se_rsc *rsc, bool elf, void *info)
+static int load_se_firmware(struct qup_se_rsc *rsc, const struct elf_se_hdr *hdr)
 {
 	struct geni_se_plat *plat = dev_get_plat(rsc->dev->parent);
-	struct elf_se_hdr *hdr, tmp_hdr;
+	struct elf_se_hdr tmp_hdr;
 	const u32 *fw_val_arr, *cfg_val_arr;
 	const u8 *cfg_idx_arr;
-	u32 i, reg_value, mask, ramn_cnt;
+	u32 i, reg_value, mask;
 	int ret;
 
-	if (elf) {
-		hdr = info;
-		fw_val_arr = (const u32 *)((u8 *)hdr + hdr->fw_offset);
+	if (hdr) {
+		fw_val_arr = (const u32 *)((const u8 *)hdr + hdr->fw_offset);
 		cfg_idx_arr = (const u8 *)hdr + hdr->cfg_idx_offset;
-		cfg_val_arr = (const u32 *)((u8 *)hdr + hdr->cfg_val_offset);
-	} else if (plat->is_mini_core) {
+		cfg_val_arr = (const u32 *)((const u8 *)hdr + hdr->cfg_val_offset);
+	} else if (plat->is_mini_core && IS_ENABLED(CONFIG_QCOM_GENI_MINICORE)) {
 		/*
 		 * Minicore controllers come with pre-configured functionality
 		 * and don't need a firmware download and just need the register
 		 * configuration. Hence, skipping the firmware part and setting
 		 * up just the register configuration related information.
 		 */
-		struct qup_mini_core_info *qmc = info;
+		const struct qup_mini_core_info *qmc = qup_mini_cores;
 
 		for (; qmc->serial_protocol != GENI_SE_INVALID_PROTO; qmc++)
 			if (qmc->serial_protocol == rsc->protocol)
@@ -214,6 +213,11 @@ static int load_se_firmware(struct qup_se_rsc *rsc, bool elf, void *info)
 		cfg_val_arr = (const u32 *)qmc->cfg_val;
 	} else {
 		dev_err(rsc->dev, "Neither fw nor register settings found\n");
+		return -EINVAL;
+	}
+
+	if (ALIGN(hdr->fw_size_in_items, 2) >= MAX_GENI_CFG_RAMn_CNT) {
+		dev_err(rsc->dev, "firmware size is too large\n");
 		return -EINVAL;
 	}
 
@@ -266,15 +270,6 @@ static int load_se_firmware(struct qup_se_rsc *rsc, bool elf, void *info)
 	geni_enable_interrupts(rsc);
 
 	geni_flash_fw_revision(rsc, hdr);
-
-	ramn_cnt = hdr->fw_size_in_items;
-	if (hdr->fw_size_in_items % 2 != 0)
-		ramn_cnt++;
-
-	if (ramn_cnt >= MAX_GENI_CFG_RAMn_CNT) {
-		dev_err(rsc->dev, "firmware size is too large\n");
-		return -EINVAL;
-	}
 
 	/* Program RAM address space. */
 	for (i = 0; i < hdr->fw_size_in_items; i++)
@@ -333,69 +328,75 @@ static bool elf_phdr_valid(const Elf32_Phdr *phdr)
  *
  * Return: true if the segment is valid, false if the segment is invalid.
  */
-static bool valid_seg_size(struct elf_se_hdr *pelfseg, Elf32_Word p_filesz)
+static bool valid_seg_size(const struct elf_se_hdr *pelfseg, Elf32_Word p_filesz)
 {
-	if (p_filesz >= pelfseg->fw_offset + pelfseg->fw_size_in_items * sizeof(u32) &&
-	    p_filesz >= pelfseg->cfg_idx_offset + pelfseg->cfg_size_in_items * sizeof(u8) &&
-	    p_filesz >= pelfseg->cfg_val_offset + pelfseg->cfg_size_in_items * sizeof(u32))
-		return true;
-	return false;
+	if (!pelfseg->fw_size_in_items || pelfseg->fw_offset < sizeof(*pelfseg) ||
+	    !IS_ALIGNED(pelfseg->fw_offset, sizeof(u32)) ||
+	    !IS_ALIGNED(pelfseg->cfg_val_offset, sizeof(u32)))
+		return false;
+
+	if (pelfseg->cfg_size_in_items &&
+	    (pelfseg->cfg_idx_offset < sizeof(*pelfseg) ||
+	     pelfseg->cfg_val_offset < sizeof(*pelfseg)))
+		return false;
+
+	return p_filesz >= pelfseg->fw_offset + pelfseg->fw_size_in_items * sizeof(u32) &&
+	       p_filesz >= pelfseg->cfg_idx_offset + pelfseg->cfg_size_in_items * sizeof(u8) &&
+	       p_filesz >= pelfseg->cfg_val_offset + pelfseg->cfg_size_in_items * sizeof(u32);
 }
 
-/**
- * read_elf() - Read an ELF file.
- * @rsc: Pointer to the SE resources structure.
- * @fw: Pointer to the firmware buffer.
- * @pelfseg: Pointer to the SE-specific ELF header.
- * @phdr: Pointer to one of the valid headers from the list in the firmware buffer.
- *
- * Read the ELF file and output a pointer to the header data, which contains the firmware data and
- * any other details.
- *
- * Return: 0 if successful, otherwise return an error value.
- */
-static int read_elf(struct qup_se_rsc *rsc, const void *fw,
-		    struct elf_se_hdr **pelfseg)
+/* Validate the ELF program table before following any segment offsets. */
+static int read_elf(const struct geni_se_plat *plat, enum geni_se_protocol_type protocol,
+		    const struct elf_se_hdr **hdr)
 {
-	Elf32_Phdr *phdr;
-	const Elf32_Ehdr *ehdr = (const Elf32_Ehdr *)fw;
-	Elf32_Phdr *phdrs = (Elf32_Phdr *)(ehdr + 1);
-	const u8 *addr;
+	const Elf32_Ehdr *ehdr = plat->fw;
+	const Elf32_Phdr *phdr;
+	size_t size = plat->fw_size;
 	int i;
 
-	ehdr = (Elf32_Ehdr *)fw;
-
-	if (ehdr->e_phnum < 2)
+	if (size < sizeof(*ehdr) || !IS_ELF(*ehdr) ||
+	    ehdr->e_ident[EI_CLASS] != ELFCLASS32 ||
+	    ehdr->e_ident[EI_DATA] != ELFDATA2LSB ||
+	    ehdr->e_ident[EI_VERSION] != EV_CURRENT ||
+	    ehdr->e_ehsize != sizeof(*ehdr) ||
+	    ehdr->e_phentsize != sizeof(*phdr) || ehdr->e_phnum < 2 ||
+	    ehdr->e_phoff < sizeof(*ehdr) || ehdr->e_phoff > size ||
+	    !IS_ALIGNED(ehdr->e_phoff, sizeof(u32)) ||
+	    ehdr->e_phnum > (size - ehdr->e_phoff) / sizeof(*phdr))
 		return -EINVAL;
 
-	for (i = 0; i < ehdr->e_phnum; i++) {
-		phdr = &phdrs[i];
+	phdr = plat->fw + ehdr->e_phoff;
+	for (i = 0; i < ehdr->e_phnum; i++, phdr++) {
+		const struct elf_se_hdr *se;
+
 		if (!elf_phdr_valid(phdr))
 			continue;
 
-		if (phdr->p_filesz >= sizeof(struct elf_se_hdr)) {
-			addr =  fw + phdr->p_offset;
-			*pelfseg = (struct elf_se_hdr *)addr;
+		if (phdr->p_offset > size || phdr->p_filesz > size - phdr->p_offset ||
+		    phdr->p_filesz > phdr->p_memsz ||
+		    !IS_ALIGNED(phdr->p_offset, sizeof(u32)))
+			return -EINVAL;
+		if (phdr->p_filesz < sizeof(*se))
+			continue;
 
-			if ((*pelfseg)->magic == MAGIC_NUM_SE &&
-			    (*pelfseg)->version == 1 &&
-			    valid_seg_size(*pelfseg, phdr->p_filesz) &&
-			    (*pelfseg)->serial_protocol == rsc->protocol &&
-			    (*pelfseg)->serial_protocol != GENI_SE_NONE)
-				return 0;
+		se = plat->fw + phdr->p_offset;
+		if (se->magic == MAGIC_NUM_SE && se->version == 1 &&
+		    se->serial_protocol == protocol && valid_seg_size(se, phdr->p_filesz)) {
+			*hdr = se;
+			return 0;
 		}
 	}
+
 	return -EINVAL;
 }
 
 int qcom_geni_load_firmware(phys_addr_t qup_base,
 			    struct udevice *dev)
 {
+	const struct geni_se_plat *plat = dev_get_plat(dev->parent);
+	const struct elf_se_hdr *hdr = NULL;
 	struct qup_se_rsc rsc;
-	struct elf_se_hdr *hdr;
-	bool elf;
 	int ret;
-	void *fw, *info;
 
 	rsc.dev = dev;
 	rsc.base = qup_base;
@@ -418,29 +419,20 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 		return -EINVAL;
 	}
 
-	/* The firmware blob is the private data of the GENI wrapper (parent) */
-	fw = dev_get_priv(dev->parent);
+	if (!plat->is_mini_core) {
+		if (!plat->fw)
+			return -ENOENT;
 
-	if (IS_ELF(*(Elf32_Ehdr *)fw)) {
-		ret = read_elf(&rsc, fw, &hdr);
+		ret = read_elf(plat, rsc.protocol, &hdr);
 		if (ret) {
 			dev_err(dev, "Failed to read ELF: %d\n", ret);
 			return ret;
-		}
-		elf = true;
-		info = hdr;
-	} else {
-		elf = false;
-		info = fw;
-		if (!IS_ENABLED(CONFIG_QCOM_GENI_MINICORE)) {
-			dev_err(dev, "Error: f/w ELF not found and minicore support disabled\n");
-			return -EINVAL;
 		}
 	}
 
 	dev_info(dev, "Loading QUP firmware...\n");
 
-	return load_se_firmware(&rsc, elf, info);
+	return load_se_firmware(&rsc, hdr);
 }
 
 /*
@@ -455,6 +447,7 @@ static int geni_se_of_to_plat(struct udevice *dev)
 	struct geni_se_plat *plat = dev_get_plat(dev);
 
 	plat->need_firmware_load = false;
+	plat->is_mini_core = false;
 
 	dev_for_each_subnode(child, dev) {
 		if (!ofnode_is_enabled(child))
@@ -510,16 +503,13 @@ static int find_qupfw_part(struct udevice **blk_dev, struct disk_partition *part
 	return -ENOENT;
 }
 
-static int probe_children_load_firmware(struct udevice *dev)
+static void probe_children_load_firmware(struct udevice *dev)
 {
-	struct geni_se_plat *plat;
 	ofnode child;
 	struct udevice *child_dev;
 	struct resource res;
 	u32 proto;
 	int ret;
-
-	plat = dev_get_plat(dev);
 
 	dev_for_each_subnode(child, dev) {
 		if (!ofnode_is_enabled(child))
@@ -547,102 +537,83 @@ static int probe_children_load_firmware(struct udevice *dev)
 		debug("Probing child %s for fw loading\n", child_dev->name);
 		device_probe(child_dev);
 	}
-
-	return 0;
 }
 
 #define MAX_FW_BUF_SIZE (128 * 1024)
 
-/*
- * Load firmware for QCOM GENI peripherals from the dedicated partition on storage and bind/probe
- * all the peripheral devices that need firmware to be loaded.
- */
+static int load_qupfw(const void **fw, size_t *size)
+{
+	struct disk_partition part;
+	struct udevice *blk_dev;
+	void *buf;
+	size_t len;
+	int ret;
+
+	ret = find_qupfw_part(&blk_dev, &part);
+	if (ret)
+		return ret;
+
+	if (!part.size || !part.blksz || part.size > MAX_FW_BUF_SIZE / part.blksz)
+		return -EINVAL;
+
+	len = part.size * part.blksz;
+	buf = malloc(len);
+	if (!buf)
+		return -ENOMEM;
+
+	if (blk_read(blk_dev, part.start, part.size, buf) != part.size) {
+		free(buf);
+		return -EIO;
+	}
+
+	/* Vendor firmware owns some engines and unlocks the rest after PAS. */
+	if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
+		ret = qcom_pas_load(QCOM_PAS_ID_QUPV3FW, buf, len, true);
+		if (ret) {
+			free(buf);
+			return ret;
+		}
+	}
+
+	*fw = buf;
+	*size = len;
+
+	return 0;
+}
+
 static int qcom_geni_fw_initialise(void)
 {
-	debug("Loading firmware for QCOM GENI SE\n");
-	struct udevice *geni_wrapper, *blk_dev;
-	struct disk_partition part_info;
-	int ret;
-	void *fw_buf;
-	size_t fw_size = MAX_FW_BUF_SIZE;
-	struct geni_se_plat *plat;
+	struct udevice *dev;
+	const void *fw = NULL;
+	size_t size = 0;
+	int ret = 0;
 
-	/* Find the first GENI SE wrapper that needs fw loading */
-	for (uclass_first_device(UCLASS_MISC, &geni_wrapper);
-	     geni_wrapper;
-	     uclass_next_device(&geni_wrapper)) {
-		if (device_get_uclass_id(geni_wrapper) == UCLASS_MISC &&
-		    !strcmp(geni_wrapper->driver->name, "geni-se-qup")) {
-			plat = dev_get_plat(geni_wrapper);
-			if (plat->need_firmware_load)
-				break;
-		}
-	}
-	if (!geni_wrapper) {
-		pr_err("GENI SE wrapper not found\n");
-		return 0;
-	}
+	uclass_foreach_dev_probe(UCLASS_MISC, dev) {
+		struct geni_se_plat *plat;
 
-	if (plat->is_mini_core) {
-		fw_buf = qup_mini_cores;
-		goto mini_core;
-	}
+		if (dev->driver != DM_DRIVER_GET(geni_se_qup))
+			continue;
 
-	ret = find_qupfw_part(&blk_dev, &part_info);
-	if (ret) {
-		pr_err("QUP firmware partition not found\n");
-		return 0;
-	}
+		plat = dev_get_plat(dev);
+		if (!plat->need_firmware_load)
+			continue;
 
-	if (part_info.size * part_info.blksz > MAX_FW_BUF_SIZE) {
-		pr_err("Firmware partition too large\n");
-		return -EINVAL;
-	}
-	fw_size = part_info.size * part_info.blksz;
-
-	fw_buf = malloc(fw_size);
-	if (!fw_buf) {
-		pr_err("Failed to allocate buffer for firmware\n");
-		return -ENOMEM;
-	}
-	memset(fw_buf, 0, fw_size);
-
-	ret = blk_read(blk_dev, part_info.start, part_info.size, fw_buf);
-	if (ret < 0) {
-		pr_err("Failed to read firmware from partition\n");
-		free(fw_buf);
-		return 0;
-	}
-
-	/*
-	 * Where TrustZone owns the access control of the serial engines it
-	 * has to see the firmware first: it programs the engines it was
-	 * configured to load and only then lets us touch the others.
-	 */
-	if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
-		ret = qcom_pas_load(QCOM_PAS_ID_QUPV3FW, fw_buf, fw_size, true);
-		if (ret) {
-			pr_err("Failed to hand the firmware to TrustZone: %d\n", ret);
-			free(fw_buf);
-			return 0;
-		}
-	}
-
-mini_core:
-	/*
-	 * OK! Firmware is loaded, now bind and probe remaining children. They will attempt to load
-	 * firmware during probe. Do this for each GENI SE wrapper that needs firmware loading.
-	 */
-	for (; geni_wrapper;
-	     uclass_next_device(&geni_wrapper)) {
-		if (device_get_uclass_id(geni_wrapper) == UCLASS_MISC &&
-		    !strcmp(geni_wrapper->driver->name, "geni-se-qup")) {
-			plat = dev_get_plat(geni_wrapper);
-			if (plat->need_firmware_load) {
-				dev_set_priv(geni_wrapper, fw_buf);
-				probe_children_load_firmware(geni_wrapper);
+		/* Share one image across wrappers. Minicores only need register data. */
+		if (!plat->is_mini_core) {
+			if (ret)
+				continue;
+			if (!fw) {
+				ret = load_qupfw(&fw, &size);
+				if (ret) {
+					dev_err(dev, "Failed to load QUP firmware: %d\n", ret);
+					continue;
+				}
 			}
+			plat->fw = fw;
+			plat->fw_size = size;
 		}
+
+		probe_children_load_firmware(dev);
 	}
 
 	return 0;
