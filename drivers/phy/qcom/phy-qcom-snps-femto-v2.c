@@ -95,7 +95,7 @@ static inline void qcom_snps_hsphy_write_mask(void __iomem *base, u32 offset,
 	readl_relaxed(base + offset);
 }
 
-static int qcom_snps_hsphy_usb_init(struct phy *phy)
+static void qcom_snps_hsphy_usb_init(struct phy *phy)
 {
 	struct qcom_snps_hsphy *priv = dev_get_priv(phy->dev);
 
@@ -139,8 +139,14 @@ static int qcom_snps_hsphy_usb_init(struct phy *phy)
 
 	qcom_snps_hsphy_write_mask(priv->base, USB2_PHY_USB_PHY_CFG0,
 				   UTMI_PHY_CMN_CTRL_OVERRIDE_EN, 0);
+}
 
-	return 0;
+static void qcom_snps_hsphy_disable_supplies(struct qcom_snps_hsphy *priv, int count)
+{
+	while (count--) {
+		if (priv->vregs[count])
+			regulator_set_enable_if_allowed(priv->vregs[count], false);
+	}
 }
 
 static int qcom_snps_hsphy_power_on(struct phy *phy)
@@ -149,32 +155,48 @@ static int qcom_snps_hsphy_power_on(struct phy *phy)
 	int ret, i;
 
 	for (i = 0; i < ARRAY_SIZE(priv->vregs); i++) {
+		if (!priv->vregs[i])
+			continue;
+
 		ret = regulator_set_enable_if_allowed(priv->vregs[i], true);
-		if (ret && ret != -ENOSYS)
-			dev_warn(phy->dev, "failed to enable %s: %d\n",
-				 qcom_snps_hsphy_vreg_names[i], ret);
+		if (ret) {
+			dev_err(phy->dev, "failed to enable %s: %d\n",
+				qcom_snps_hsphy_vreg_names[i], ret);
+			goto err_supplies;
+		}
 	}
 
 	ret = clk_enable_bulk(&priv->clks);
 	if (ret)
-		return ret;
+		goto err_supplies;
 
 	ret = reset_deassert_bulk(&priv->resets);
 	if (ret)
-		return ret;
+		goto err_clks;
 
-	ret = qcom_snps_hsphy_usb_init(phy);
-	if (ret)
-		return ret;
+	qcom_snps_hsphy_usb_init(phy);
 
 	return 0;
+
+err_clks:
+	clk_disable_bulk(&priv->clks);
+err_supplies:
+	qcom_snps_hsphy_disable_supplies(priv, i);
+
+	return ret;
 }
 
 static int qcom_snps_hsphy_power_off(struct phy *phy)
 {
 	struct qcom_snps_hsphy *priv = dev_get_priv(phy->dev);
+	int ret;
 
-	reset_assert_bulk(&priv->resets);
+	ret = reset_assert_bulk(&priv->resets);
+	if (ret)
+		return ret;
+
+	clk_disable_bulk(&priv->clks);
+	qcom_snps_hsphy_disable_supplies(priv, ARRAY_SIZE(priv->vregs));
 
 	return 0;
 }
