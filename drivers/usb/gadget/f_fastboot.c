@@ -159,19 +159,6 @@ static struct usb_descriptor_header *fb_ss_function[] = {
 	NULL,
 };
 
-static struct usb_endpoint_descriptor *
-fb_ep_desc(struct usb_gadget *g, struct usb_endpoint_descriptor *fs,
-	    struct usb_endpoint_descriptor *hs,
-	    struct usb_endpoint_descriptor *ss)
-{
-	if (gadget_is_superspeed(g) && g->speed >= USB_SPEED_SUPER)
-		return ss;
-
-	if (gadget_is_dualspeed(g) && g->speed == USB_SPEED_HIGH)
-		return hs;
-	return fs;
-}
-
 /*
  * static strings, in UTF-8
  */
@@ -325,7 +312,8 @@ static int fastboot_set_alt(struct usb_function *f,
 	debug("%s: func: %s intf: %d alt: %d\n",
 	      __func__, f->name, interface, alt);
 
-	d = fb_ep_desc(gadget, &fs_ep_out, &hs_ep_out, &ss_ep_out);
+	d = ep_config_bulk(gadget, f_fb->out_ep, &fs_ep_out, &hs_ep_out,
+			   &ss_ep_out, &fb_ss_bulk_comp_desc);
 	ret = usb_ep_enable(f_fb->out_ep, d);
 	if (ret) {
 		puts("failed to enable out ep\n");
@@ -340,7 +328,8 @@ static int fastboot_set_alt(struct usb_function *f,
 	}
 	f_fb->out_req->complete = rx_handler_command;
 
-	d = fb_ep_desc(gadget, &fs_ep_in, &hs_ep_in, &ss_ep_in);
+	d = ep_config_bulk(gadget, f_fb->in_ep, &fs_ep_in, &hs_ep_in,
+			   &ss_ep_in, &fb_ss_bulk_comp_desc);
 	ret = usb_ep_enable(f_fb->in_ep, d);
 	if (ret) {
 		puts("failed to enable in ep\n");

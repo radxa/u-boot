@@ -2190,23 +2190,22 @@ reset:
 	fsg = common->fsg;
 
 	/* Enable the endpoints */
-	d = fsg_ep_desc(common->gadget,
-			&fsg_fs_bulk_in_desc, &fsg_hs_bulk_in_desc,
-			&fsg_ss_bulk_in_desc);
+	d = ep_config_bulk(common->gadget, fsg->bulk_in,
+			   &fsg_fs_bulk_in_desc, &fsg_hs_bulk_in_desc,
+			   &fsg_ss_bulk_in_desc, &fsg_ss_bulk_in_comp_desc);
 	rc = enable_endpoint(common, fsg->bulk_in, d);
 	if (rc)
 		goto reset;
 	fsg->bulk_in_enabled = 1;
 
-	d = fsg_ep_desc(common->gadget,
-			&fsg_fs_bulk_out_desc, &fsg_hs_bulk_out_desc,
-			&fsg_ss_bulk_out_desc);
+	d = ep_config_bulk(common->gadget, fsg->bulk_out,
+			   &fsg_fs_bulk_out_desc, &fsg_hs_bulk_out_desc,
+			   &fsg_ss_bulk_out_desc, &fsg_ss_bulk_out_comp_desc);
 	rc = enable_endpoint(common, fsg->bulk_out, d);
 	if (rc)
 		goto reset;
 	fsg->bulk_out_enabled = 1;
-	common->bulk_out_maxpacket =
-				le16_to_cpu(get_unaligned(&d->wMaxPacketSize));
+	common->bulk_out_maxpacket = fsg->bulk_out->maxpacket;
 	generic_clear_bit(IGNORE_BULK_OUT, &fsg->atomic_bitflags);
 
 	/* Allocate the requests */

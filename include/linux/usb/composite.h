@@ -203,6 +203,40 @@ ep_choose(struct usb_gadget *g, struct usb_endpoint_descriptor *hs,
 	return fs;
 }
 
+/**
+ * ep_config_bulk() - select the bulk endpoint settings for the current speed
+ * @g: connected gadget
+ * @ep: endpoint to configure before usb_ep_enable()
+ * @fs: full-speed endpoint descriptor
+ * @hs: high-speed endpoint descriptor
+ * @ss: SuperSpeed endpoint descriptor
+ * @comp: SuperSpeed endpoint companion descriptor
+ *
+ * Return: the selected endpoint descriptor
+ */
+static inline const struct usb_endpoint_descriptor *
+ep_config_bulk(struct usb_gadget *g, struct usb_ep *ep,
+	       struct usb_endpoint_descriptor *fs,
+	       struct usb_endpoint_descriptor *hs,
+	       struct usb_endpoint_descriptor *ss,
+	       const struct usb_ss_ep_comp_descriptor *comp)
+{
+	const struct usb_endpoint_descriptor *desc;
+
+	if (gadget_is_superspeed(g) && g->speed >= USB_SPEED_SUPER) {
+		desc = ss;
+		ep->comp_desc = comp;
+		ep->maxburst = comp->bMaxBurst + 1;
+	} else {
+		desc = ep_choose(g, hs, fs);
+		ep->comp_desc = NULL;
+		ep->maxburst = 1;
+	}
+	ep->maxpacket = usb_endpoint_maxp(desc);
+
+	return desc;
+}
+
 #define	MAX_CONFIG_INTERFACES		16	/* arbitrary; max 255 */
 
 /**
