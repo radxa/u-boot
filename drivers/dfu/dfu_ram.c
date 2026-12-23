@@ -22,9 +22,10 @@ static int dfu_transfer_medium_ram(enum dfu_op op, struct dfu_entity *dfu,
 		return  -EINVAL;
 	}
 
-	if (offset > dfu->data.ram.size) {
+	if (*len < 0 || offset > dfu->data.ram.size ||
+	    *len > dfu->data.ram.size - offset) {
 		pr_err("request exceeds allowed area\n");
-		return -EINVAL;
+		return -ERANGE;
 	}
 
 	if (op == DFU_OP_WRITE)
