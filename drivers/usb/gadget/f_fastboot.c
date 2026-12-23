@@ -197,7 +197,8 @@ static void rx_handler_command(struct usb_ep *ep, struct usb_request *req);
 static void fastboot_complete(struct usb_ep *ep, struct usb_request *req)
 {
 	int status = req->status;
-	if (!status)
+
+	if (!status || status == -ESHUTDOWN || status == -ECONNRESET)
 		return;
 	printf("status: %d ep '%s' trans: %d\n", status, ep->name, req->actual);
 }
@@ -402,15 +403,21 @@ static int fastboot_tx_write(const char *buffer, unsigned int buffer_size)
 	struct usb_request *in_req = fastboot_func->in_req;
 	int ret;
 
+	/* An OUT command can race completion of the previous IN response. */
+	if (in_req->status == -EINPROGRESS) {
+		ret = usb_ep_dequeue(fastboot_func->in_ep, in_req);
+		if (ret)
+			return ret;
+	}
+
 	memcpy(in_req->buf, buffer, buffer_size);
 	in_req->length = buffer_size;
-
-	usb_ep_dequeue(fastboot_func->in_ep, in_req);
 
 	ret = usb_ep_queue(fastboot_func->in_ep, in_req, 0);
 	if (ret)
 		printf("Error %d on queue\n", ret);
-	return 0;
+
+	return ret;
 }
 
 static int fastboot_tx_write_str(const char *buffer)
@@ -455,8 +462,9 @@ static void rx_handler_dl_image(struct usb_ep *ep, struct usb_request *req)
 	const unsigned char *buffer = req->buf;
 	unsigned int buffer_size = req->actual;
 
-	if (req->status != 0) {
-		printf("Bad status: %d\n", req->status);
+	if (req->status) {
+		puts("\nDownload aborted\n");
+		fastboot_complete(ep, req);
 		return;
 	}
 
@@ -502,7 +510,7 @@ static void multiresponse_on_complete(struct usb_ep *ep, struct usb_request *req
 {
 	char response[FASTBOOT_RESPONSE_LEN] = {0};
 
-	if (multiresponse_cmd == -1)
+	if (req->status || multiresponse_cmd == -1)
 		return;
 
 	/* Call handler to obtain next response */
