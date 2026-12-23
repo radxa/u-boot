@@ -8,6 +8,7 @@
 #include <dm/device_compat.h>
 #include <dm/devres.h>
 #include <dm/ofnode.h>
+#include <dm/ofnode_graph.h>
 #include <generic-phy.h>
 #include <reset.h>
 #include <power/regulator.h>
@@ -373,7 +374,6 @@ struct qmp_combo {
 	struct udevice **vregs;
 	int num_vregs;
 	const struct qmp_phy_cfg *cfg;
-	bool orientation_reversed;
 };
 
 static inline void qphy_setbits(void __iomem *base, u32 offset, u32 val)
@@ -419,12 +419,53 @@ static int qmp_combo_com_exit(struct qmp_combo *qmp)
 	return 0;
 }
 
+/*
+ * Port 0 of the combo PHY connects to a Type-C connector. The connector
+ * number indexes the orientation GPIOs on its PMIC GLINK parent. Re-read
+ * the GPIO on each init since the cable may have been flipped.
+ */
+static int qmp_combo_read_orientation(struct qmp_combo *qmp)
+{
+	struct gpio_desc desc;
+	ofnode connector, glink;
+	u32 index = 0;
+	int ret;
+
+	connector = ofnode_graph_get_remote_node(dev_ofnode(qmp->dev), 0, -1);
+	if (ofnode_valid(connector)) {
+		glink = ofnode_get_parent(connector);
+		if (!ofnode_device_is_compatible(glink, "qcom,pmic-glink"))
+			return 0;
+		index = ofnode_read_u32_default(connector, "reg", 0);
+	} else {
+		/* Older single-port trees do not have a connector graph. */
+		glink = ofnode_by_compatible(ofnode_null(), "qcom,pmic-glink");
+	}
+
+	if (!ofnode_valid(glink) || !ofnode_read_bool(glink, "orientation-gpios"))
+		return 0;
+
+	ret = gpio_request_by_name_nodev(glink, "orientation-gpios", index,
+					 &desc, GPIOD_IS_IN);
+	if (ret)
+		return ret;
+
+	ret = dm_gpio_get_value(&desc);
+	dm_gpio_free(desc.dev, &desc);
+
+	return ret;
+}
+
 static int qmp_combo_com_init(struct qmp_combo *qmp)
 {
 	void __iomem *com = qmp->com;
 	void __iomem *pcs = qmp->pcs;
 	u32 val;
-	int ret, i;
+	int ret, i, reversed;
+
+	reversed = qmp_combo_read_orientation(qmp);
+	if (reversed < 0)
+		return reversed;
 
 	ret = reset_assert_bulk(&qmp->resets);
 	if (ret) {
@@ -469,7 +510,7 @@ static int qmp_combo_com_init(struct qmp_combo *qmp)
 		     SW_USB3PHY_RESET_MUX | SW_USB3PHY_RESET);
 
 	val = SW_PORTSELECT_MUX;
-	if (qmp->orientation_reversed)
+	if (reversed)
 		val |= SW_PORTSELECT_VAL;
 	writel(val, com + QPHY_V3_DP_COM_TYPEC_CTRL);
 
@@ -659,33 +700,6 @@ static int qmp_combo_vreg_init(struct qmp_combo *qmp)
 	return 0;
 }
 
-/*
- * The orientation of the USB-C connector on this platform is reported by a
- * single GPIO exposed on the "qcom,pmic-glink" node ("orientation-gpios").
- * Read it once here so the port-select mux can be programmed to
- * match physical cable orientation.
- */
-static bool qmp_combo_read_orientation(void)
-{
-	ofnode node;
-	struct gpio_desc desc;
-	int ret, val;
-
-	node = ofnode_by_compatible(ofnode_null(), "qcom,pmic-glink");
-	if (!ofnode_valid(node))
-		return false;
-
-	ret = gpio_request_by_name_nodev(node, "orientation-gpios", 0,
-					 &desc, GPIOD_IS_IN);
-	if (ret)
-		return false;
-
-	val = dm_gpio_get_value(&desc);
-	dm_gpio_free(desc.dev, &desc);
-
-	return val > 0;
-}
-
 static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 {
 	const struct qmp_phy_cfg *cfg = qmp->cfg;
@@ -700,8 +714,6 @@ static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 	base = (void __iomem *)dev_read_addr(dev);
 	if (IS_ERR(base))
 		return PTR_ERR(base);
-
-	qmp->orientation_reversed = qmp_combo_read_orientation();
 
 	qmp->com = base + offs->com;
 	qmp->serdes = base + offs->usb3_serdes;
