@@ -94,6 +94,9 @@ config FASTBOOT_BUF_ADDR
 	  downloads. Define this to the starting RAM address to use for
 	  downloaded images. U-Boot proper and SPL share this setting; an SPL
 	  caller needing a different address can pass it to fastboot_usb_run().
+	  When this address is zero, the fastboot USB command uses the
+	  fastboot_addr_r environment variable unless given an explicit -l
+	  address.
 
 config FASTBOOT_BUF_SIZE
 	hex "Define FASTBOOT buffer size"

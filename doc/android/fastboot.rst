@@ -70,7 +70,9 @@ downloads. This buffer should be as large as possible for a
 platform. The location of the buffer and size are set with
 ``CONFIG_FASTBOOT_BUF_ADDR`` and ``CONFIG_FASTBOOT_BUF_SIZE``. These
 may be overridden on the fastboot command line using ``-l`` and
-``-s``.
+``-s``. If ``CONFIG_FASTBOOT_BUF_ADDR`` is zero, ``fastboot usb`` uses the
+address in ``fastboot_addr_r`` unless ``-l`` supplies one. This lets boards
+allocate their download buffer at run time.
 
 Fastboot in SPL
 ^^^^^^^^^^^^^^^

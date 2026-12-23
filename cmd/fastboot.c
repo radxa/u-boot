@@ -7,6 +7,7 @@
  * Rob Herring <robh@kernel.org>
  */
 #include <command.h>
+#include <env.h>
 #include <fastboot.h>
 #include <net.h>
 #include <vsprintf.h>
@@ -80,6 +81,15 @@ static int do_fastboot_usb(int argc, char *const argv[],
 		return CMD_RET_FAILURE;
 	}
 
+	/* Boards without a fixed buffer allocate it at run time. */
+	if (!buf_addr && !CONFIG_FASTBOOT_BUF_ADDR) {
+		buf_addr = env_get_hex("fastboot_addr_r", 0);
+		if (!buf_addr) {
+			pr_err("No fastboot download buffer, use -l <addr>\n");
+			return CMD_RET_FAILURE;
+		}
+	}
+
 	ret = fastboot_usb_run(controller_index, (void *)buf_addr, buf_size);
 
 	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
@@ -144,8 +154,8 @@ U_BOOT_CMD(
 	fastboot, CONFIG_SYS_MAXARGS, 1, do_fastboot,
 	"run as a fastboot usb or udp device",
 	"[-l addr] [-s size] usb <controller> | udp\n"
-	"\taddr - address of buffer used during data transfers ("
-	__stringify(CONFIG_FASTBOOT_BUF_ADDR) ")\n"
+	"\taddr - transfer buffer address (default "
+	__stringify(CONFIG_FASTBOOT_BUF_ADDR) ", USB uses $fastboot_addr_r if zero)\n"
 	"\tsize - size of buffer used during data transfers ("
 	__stringify(CONFIG_FASTBOOT_BUF_SIZE) ")"
 );
