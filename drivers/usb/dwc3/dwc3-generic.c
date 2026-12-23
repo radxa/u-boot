@@ -483,6 +483,24 @@ static void dwc3_qcom_vbus_override_enable(void __iomem *qscratch_base, bool ena
 	}
 }
 
+static bool dwc3_qcom_needs_utmi_clk(struct udevice *dev)
+{
+	enum usb_device_speed speed;
+	struct udevice *gadget;
+
+	if (dev_read_bool(dev, "qcom,select-utmi-as-pipe-clk"))
+		return true;
+
+	/* The PIPE clock may stop when the gadget is limited to USB 2.0. */
+	if (device_find_first_child_by_uclass(dev, UCLASS_USB_GADGET_GENERIC,
+					      &gadget))
+		return false;
+
+	speed = usb_get_maximum_speed(dev_ofnode(gadget));
+
+	return speed != USB_SPEED_UNKNOWN && speed <= USB_SPEED_HIGH;
+}
+
 /* For controllers running without superspeed PHYs */
 static void dwc3_qcom_select_utmi_clk(void __iomem *qscratch_base)
 {
@@ -518,7 +536,7 @@ static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
 		return;
 	}
 
-	if (dev_read_bool(dev, "qcom,select-utmi-as-pipe-clk"))
+	if (dwc3_qcom_needs_utmi_clk(dev))
 		dwc3_qcom_select_utmi_clk(qscratch_base);
 
 	if (mode != USB_DR_MODE_HOST)
