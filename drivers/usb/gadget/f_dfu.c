@@ -243,8 +243,8 @@ static int handle_upload(struct usb_request *req, u16 len)
 {
 	struct f_dfu *f_dfu = req->context;
 
-	return dfu_read(dfu_get_entity(f_dfu->altsetting), req->buf,
-			req->length, f_dfu->blk_seq_num);
+	return dfu_read(dfu_get_entity(f_dfu->altsetting), req->buf, len,
+			f_dfu->blk_seq_num);
 }
 
 static int handle_dnload(struct usb_gadget *gadget, u16 len)
