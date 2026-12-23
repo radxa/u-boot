@@ -721,7 +721,7 @@ static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 	if (IS_ERR(qmp->pipe_clk)) {
 		dev_err(dev, "failed to get pipe clock (%ld)\n",
 			PTR_ERR(qmp->pipe_clk));
-		return ret;
+		return PTR_ERR(qmp->pipe_clk);
 	}
 
 	ret = qmp_combo_reset_init(qmp);
