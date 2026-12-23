@@ -60,7 +60,13 @@ int qcom_pas_load(u32 pas_id, const void *elf, size_t size, bool unlock)
 	int i, ret;
 
 	if (size < sizeof(*ehdr) || !IS_ELF(*ehdr) ||
-	    ehdr->e_ident[EI_CLASS] != ELFCLASS32)
+	    ehdr->e_ident[EI_CLASS] != ELFCLASS32 ||
+	    ehdr->e_ident[EI_DATA] != ELFDATA2LSB ||
+	    ehdr->e_ident[EI_VERSION] != EV_CURRENT ||
+	    ehdr->e_ehsize != sizeof(*ehdr) ||
+	    ehdr->e_phentsize != sizeof(*phdr) ||
+	    ehdr->e_phoff < sizeof(*ehdr) ||
+	    !IS_ALIGNED(ehdr->e_phoff, sizeof(u32)))
 		return -EINVAL;
 
 	hdr_size = sizeof(*ehdr) + ehdr->e_phnum * sizeof(*phdr);
@@ -71,23 +77,28 @@ int qcom_pas_load(u32 pas_id, const void *elf, size_t size, bool unlock)
 	for (i = 0; i < ehdr->e_phnum; i++) {
 		phdr = &phdrs[i];
 
-		if (phdr->p_offset + phdr->p_filesz > size)
+		if (phdr->p_offset > size || phdr->p_filesz > size - phdr->p_offset)
 			return -EINVAL;
 
 		if ((phdr->p_flags & QCOM_MDT_TYPE_MASK) == QCOM_MDT_TYPE_HASH) {
-			if (!hash)
-				hash = phdr;
+			if (hash || !phdr->p_filesz)
+				return -EINVAL;
+
+			hash = phdr;
 			continue;
 		}
 
 		if (!qcom_pas_loadable(phdr))
 			continue;
 
+		if (phdr->p_filesz > phdr->p_memsz)
+			return -EINVAL;
+
 		if (phdr->p_flags & QCOM_MDT_RELOCATABLE)
 			reloc = true;
 
 		min_addr = min_t(phys_addr_t, min_addr, phdr->p_paddr);
-		max_addr = max_t(phys_addr_t, max_addr, phdr->p_paddr + phdr->p_memsz);
+		max_addr = max(max_addr, (phys_addr_t)phdr->p_paddr + phdr->p_memsz);
 	}
 
 	/* We only know how to place an image if it lets us choose where */
@@ -98,6 +109,8 @@ int qcom_pas_load(u32 pas_id, const void *elf, size_t size, bool unlock)
 	region_size = ALIGN(max_addr, SZ_4K) - min_addr;
 	mdt_size = ALIGN(hdr_size + hash->p_filesz, SZ_4K);
 	total = mdt_size + region_size;
+	if (total > SZ_4G)
+		return -E2BIG;
 
 	/*
 	 * The secure world reads the metadata and the image through an
