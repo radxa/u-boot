@@ -165,16 +165,20 @@ be done by U-Boot now:
 Q8B boot flash and QUP firmware with TF-A
 -----------------------------------------
 
-Build BL31 for ``makena_radxa`` with ``QTI_STORAGE=1`` and use
+Build BL31 for ``makena_radxa`` with ``QTI_PAS=1`` and ``QTI_STORAGE=1``. Use
 ``qcom_sc8280xp_tfa_defconfig`` for BL33. BL31 drives the boot SPI NOR.
 U-Boot accesses it through the Qualcomm SCM storage interface. Run
 ``part list tzflash 0`` to inspect the GPT. The block size is 4096 bytes.
 
-U-Boot finds the QUP partition by its type GUID and loads the matching
-firmware into serial engines that still need it. On this boot chain the
-engines are accessible without the vendor PAS handoff. Use ``i2c bus``
-to check the resulting devices. The EFI variable service is unavailable
-and the environment stays in RAM.
+With ``CONFIG_QCOM_GENI_FW_PAS=y``, U-Boot finds the QUP partition by
+type GUID and passes the image to BL31 through PAS 19. BL31 authenticates
+it, starts the three GSI DMA engines and loads firmware for fixed serial
+engines. U-Boot checks the protocol again after the call and loads only
+the remaining serial engines, including I2C12 for the board EEPROM.
+Use ``i2c bus`` to check the resulting devices.
+
+Pair this target with a BL31 that implements QUPV3FW. The EFI variable
+service is unavailable and the environment stays in RAM.
 
 BL31 is read-only by default. A development build with
 ``QTI_STORAGE_WRITE=1`` permits updates outside the protected ranges.
