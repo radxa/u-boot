@@ -16,6 +16,7 @@
 #include <log.h>
 #include <malloc.h>
 #include <linux/printk.h>
+#include <linux/sizes.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
@@ -30,12 +31,13 @@
 #define RX_ENDPOINT_MAXIMUM_PACKET_SIZE_1_1  (0x0040)
 #define TX_ENDPOINT_MAXIMUM_PACKET_SIZE      (0x0040)
 
-#define EP_BUFFER_SIZE			4096
 /*
- * EP_BUFFER_SIZE must always be an integral multiple of maxpacket size
+ * Buffer sizes must always be an integral multiple of maxpacket size
  * (64 or 512 or 1024), else we break on certain controllers like DWC3
  * that expect bulk OUT requests to be divisible by maxpacket size.
  */
+#define EP_BUFFER_SIZE			SZ_4K
+#define SS_RX_BUFFER_SIZE		SZ_64K
 
 struct f_fastboot {
 	struct usb_function usb_function;
@@ -43,6 +45,7 @@ struct f_fastboot {
 	/* IN/OUT EP's and corresponding requests */
 	struct usb_ep *in_ep, *out_ep;
 	struct usb_request *in_req, *out_req;
+	unsigned int rx_buf_size;
 };
 
 static char fb_ext_prop_name[] = "DeviceInterfaceGUID";
@@ -145,17 +148,23 @@ static struct usb_endpoint_descriptor ss_ep_out = {
 	.wMaxPacketSize		= cpu_to_le16(1024),
 };
 
-static struct usb_ss_ep_comp_descriptor fb_ss_bulk_comp_desc = {
-	.bLength =		sizeof(fb_ss_bulk_comp_desc),
-	.bDescriptorType =	USB_DT_SS_ENDPOINT_COMP,
+static struct usb_ss_ep_comp_descriptor fb_ss_bulk_in_comp_desc = {
+	.bLength		= sizeof(fb_ss_bulk_in_comp_desc),
+	.bDescriptorType	= USB_DT_SS_ENDPOINT_COMP,
+};
+
+static struct usb_ss_ep_comp_descriptor fb_ss_bulk_out_comp_desc = {
+	.bLength		= sizeof(fb_ss_bulk_out_comp_desc),
+	.bDescriptorType	= USB_DT_SS_ENDPOINT_COMP,
+	.bMaxBurst		= IS_ENABLED(CONFIG_XPL_BUILD) ? 0 : 15,
 };
 
 static struct usb_descriptor_header *fb_ss_function[] = {
 	(struct usb_descriptor_header *)&interface_desc,
 	(struct usb_descriptor_header *)&ss_ep_in,
-	(struct usb_descriptor_header *)&fb_ss_bulk_comp_desc,
+	(struct usb_descriptor_header *)&fb_ss_bulk_in_comp_desc,
 	(struct usb_descriptor_header *)&ss_ep_out,
-	(struct usb_descriptor_header *)&fb_ss_bulk_comp_desc,
+	(struct usb_descriptor_header *)&fb_ss_bulk_out_comp_desc,
 	NULL,
 };
 
@@ -281,7 +290,7 @@ static void fastboot_disable(struct usb_function *f)
 	}
 }
 
-static struct usb_request *fastboot_start_ep(struct usb_ep *ep)
+static struct usb_request *fastboot_start_ep(struct usb_ep *ep, unsigned int size)
 {
 	struct usb_request *req;
 
@@ -290,13 +299,13 @@ static struct usb_request *fastboot_start_ep(struct usb_ep *ep)
 		return NULL;
 
 	req->length = EP_BUFFER_SIZE;
-	req->buf = memalign(CONFIG_SYS_CACHELINE_SIZE, EP_BUFFER_SIZE);
+	req->buf = memalign(CONFIG_SYS_CACHELINE_SIZE, size);
 	if (!req->buf) {
 		usb_ep_free_request(ep, req);
 		return NULL;
 	}
 
-	memset(req->buf, 0, req->length);
+	memset(req->buf, 0, size);
 	return req;
 }
 
@@ -313,14 +322,23 @@ static int fastboot_set_alt(struct usb_function *f,
 	      __func__, f->name, interface, alt);
 
 	d = ep_config_bulk(gadget, f_fb->out_ep, &fs_ep_out, &hs_ep_out,
-			   &ss_ep_out, &fb_ss_bulk_comp_desc);
+			   &ss_ep_out, &fb_ss_bulk_out_comp_desc);
 	ret = usb_ep_enable(f_fb->out_ep, d);
 	if (ret) {
 		puts("failed to enable out ep\n");
 		return ret;
 	}
 
-	f_fb->out_req = fastboot_start_ep(f_fb->out_ep);
+	/* Amortise the request overhead on SuperSpeed downloads. */
+	f_fb->rx_buf_size = EP_BUFFER_SIZE;
+	if (gadget->speed >= USB_SPEED_SUPER && !IS_ENABLED(CONFIG_XPL_BUILD))
+		f_fb->rx_buf_size = SS_RX_BUFFER_SIZE;
+
+	f_fb->out_req = fastboot_start_ep(f_fb->out_ep, f_fb->rx_buf_size);
+	if (!f_fb->out_req && f_fb->rx_buf_size > EP_BUFFER_SIZE) {
+		f_fb->rx_buf_size = EP_BUFFER_SIZE;
+		f_fb->out_req = fastboot_start_ep(f_fb->out_ep, f_fb->rx_buf_size);
+	}
 	if (!f_fb->out_req) {
 		puts("failed to alloc out req\n");
 		ret = -EINVAL;
@@ -329,14 +347,14 @@ static int fastboot_set_alt(struct usb_function *f,
 	f_fb->out_req->complete = rx_handler_command;
 
 	d = ep_config_bulk(gadget, f_fb->in_ep, &fs_ep_in, &hs_ep_in,
-			   &ss_ep_in, &fb_ss_bulk_comp_desc);
+			   &ss_ep_in, &fb_ss_bulk_in_comp_desc);
 	ret = usb_ep_enable(f_fb->in_ep, d);
 	if (ret) {
 		puts("failed to enable in ep\n");
 		goto err;
 	}
 
-	f_fb->in_req = fastboot_start_ep(f_fb->in_ep);
+	f_fb->in_req = fastboot_start_ep(f_fb->in_ep, EP_BUFFER_SIZE);
 	if (!f_fb->in_req) {
 		puts("failed alloc req in\n");
 		ret = -EINVAL;
@@ -428,8 +446,8 @@ static unsigned int rx_bytes_expected(struct usb_ep *ep)
 
 	if (rx_remain <= 0)
 		return 0;
-	else if (rx_remain > EP_BUFFER_SIZE)
-		return EP_BUFFER_SIZE;
+	else if (rx_remain > fastboot_func->rx_buf_size)
+		return fastboot_func->rx_buf_size;
 
 	/*
 	 * Some controllers e.g. DWC3 don't like OUT transfers to be
