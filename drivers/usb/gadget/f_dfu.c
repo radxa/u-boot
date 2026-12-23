@@ -33,8 +33,6 @@ struct f_dfu {
 	struct usb_descriptor_header	**function;
 	struct usb_string		*strings;
 
-	/* when configured, we have one config */
-	u8				config;
 	u8				altsetting;
 	enum dfu_state			dfu_state;
 	unsigned int			dfu_status;
@@ -240,6 +238,19 @@ static inline void to_runtime_mode(struct f_dfu *f_dfu)
 	f_dfu->usb_function.ss_descriptors = dfu_runtime_descs;
 }
 
+/* Discard the previous transaction before the next block zero. */
+static void dfu_reset_state(struct f_dfu *f_dfu)
+{
+	struct dfu_entity *dfu = dfu_get_entity(f_dfu->altsetting);
+
+	if (dfu && dfu->inited)
+		dfu_transaction_cleanup(dfu);
+
+	f_dfu->blk_seq_num = 0;
+	f_dfu->dfu_state = DFU_STATE_dfuIDLE;
+	f_dfu->dfu_status = DFU_STATUS_OK;
+}
+
 static int handle_upload(struct usb_request *req, u16 len)
 {
 	struct f_dfu *f_dfu = req->context;
@@ -348,7 +359,7 @@ static int state_dfu_idle(struct f_dfu *f_dfu,
 		}
 		break;
 	case USB_REQ_DFU_ABORT:
-		/* no zlp? */
+		dfu_reset_state(f_dfu);
 		value = RET_ZLP;
 		break;
 	case USB_REQ_DFU_GETSTATUS:
@@ -445,7 +456,7 @@ static int state_dfu_dnload_idle(struct f_dfu *f_dfu,
 		}
 		break;
 	case USB_REQ_DFU_ABORT:
-		f_dfu->dfu_state = DFU_STATE_dfuIDLE;
+		dfu_reset_state(f_dfu);
 		value = RET_ZLP;
 		break;
 	case USB_REQ_DFU_GETSTATUS:
@@ -538,8 +549,7 @@ static int state_dfu_upload_idle(struct f_dfu *f_dfu,
 		}
 		break;
 	case USB_REQ_DFU_ABORT:
-		f_dfu->dfu_state = DFU_STATE_dfuIDLE;
-		/* no zlp? */
+		dfu_reset_state(f_dfu);
 		value = RET_ZLP;
 		break;
 	case USB_REQ_DFU_GETSTATUS:
@@ -572,9 +582,7 @@ static int state_dfu_error(struct f_dfu *f_dfu,
 		value = handle_getstate(req);
 		break;
 	case USB_REQ_DFU_CLRSTATUS:
-		f_dfu->dfu_state = DFU_STATE_dfuIDLE;
-		f_dfu->dfu_status = DFU_STATUS_OK;
-		/* no zlp? */
+		dfu_reset_state(f_dfu);
 		value = RET_ZLP;
 		break;
 	default:
@@ -792,9 +800,11 @@ static int dfu_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 
 	debug("%s: intf:%d alt:%d\n", __func__, intf, alt);
 
+	if (alt >= dfu_get_alt_number())
+		return -EINVAL;
+
+	dfu_reset_state(f_dfu);
 	f_dfu->altsetting = alt;
-	f_dfu->dfu_state = DFU_STATE_dfuIDLE;
-	f_dfu->dfu_status = DFU_STATUS_OK;
 
 	return 0;
 }
@@ -806,16 +816,9 @@ static int __dfu_get_alt(struct usb_function *f, unsigned intf)
 	return f_dfu->altsetting;
 }
 
-/* TODO: is this really what we need here? */
 static void dfu_disable(struct usb_function *f)
 {
-	struct f_dfu *f_dfu = func_to_dfu(f);
-	if (f_dfu->config == 0)
-		return;
-
-	debug("%s: reset config\n", __func__);
-
-	f_dfu->config = 0;
+	dfu_reset_state(func_to_dfu(f));
 }
 
 static int dfu_bind_config(struct usb_configuration *c)
