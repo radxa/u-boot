@@ -24,6 +24,7 @@ CONFIG_BLKMAP=y
 # CONFIG_OF_UPSTREAM is not set
 CONFIG_MULTI_DTB_FIT=y
 CONFIG_OF_NO_CONTROL_FDT_FALLBACK=y
+CONFIG_OF_BOARD_SETUP=y
 CONFIG_DEFAULT_DEVICE_TREE="sc8280xp-radxa-recovery"
 CONFIG_OF_LIST="sc8280xp-radxa-recovery sc8280xp-radxa-dragon-q8b sc8280xp-radxa-dragonstation-6 sc8280xp-radxa-dragonbay-4-pro"
 

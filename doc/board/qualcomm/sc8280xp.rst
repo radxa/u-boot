@@ -64,9 +64,9 @@ not pass the EFI configuration tables to Linux.
 OS device trees
 ---------------
 
-Supply complete, compiled OS trees from a separate build. With TF-A,
-Linux owns the PCIe SMMU and needs the SC8280XP EL2 overlay. With
-vendor TZ use the base DTBs. Each input must have a unique first root
+Supply complete, compiled OS trees from a separate build. For TF-A,
+use the SC8280XP EL2 overlay for the firmware defaults. With vendor
+TZ use the base DTBs. Each input must have a unique first root
 compatible matching the control tree. Record the Linux revision with
 the firmware release.
 
@@ -105,15 +105,39 @@ Pass ``OS_DTB_FIT`` on every build that should include a firmware default.
 Without it U-Boot can still load an OS-supplied tree. After relocation
 U-Boot checks the selected image's SHA-256 digest, decompresses it into
 a private buffer and checks the root compatible. A missing or invalid
-image leaves ``fdt_addr`` unset. EFI and extlinux never automatically
-substitute the control tree at ``fdtcontroladdr``.
+image leaves ``fdt_addr`` unset. U-Boot never substitutes the control
+tree at ``fdtcontroladdr`` automatically.
 
-An explicit EFI DTB or extlinux ``FDT`` takes priority. EFI also searches
-the boot filesystem for ``fdtfile`` (for example under ``/dtb/``).
-Extlinux can use ``FDTDIR`` for the same purpose. The name on Q8B at EL2
-is ``qcom/sc8280xp-radxa-dragon-q8b-el2.dtb``. At EL1 the filename omits
+An explicit EFI DTB takes priority. EFI also searches the boot filesystem
+for ``fdtfile`` (for example under ``/dtb/``). The name on Q8B at EL2 is
+``qcom/sc8280xp-radxa-dragon-q8b-el2.dtb``. At EL1 the filename omits
 ``-el2``. For manual boots use ``fdt_addr`` as the third argument of ``booti``
 or load an override at ``fdt_addr_r``. The two buffers are independent.
+
+EL2 fixups for OS-supplied trees
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An EFI loader such as GRUB can use its own base SC8280XP DTB. At EL2,
+U-Boot enables the PCIe SMMU, sets the stream ID ranges of the PCIe
+ports, adds the Iris firmware mapping on the apps SMMU and disables the
+GPU zap shader. Keep the corresponding hardware nodes in the OS tree.
+The fixups use node paths and work without overlay symbols.
+
+GRUB can replace the EFI device tree configuration table directly after
+U-Boot has prepared its tree. U-Boot listens for this change and applies
+the same fixups to a private copy, leaving the loader's buffer and the
+files on disk intact. To inspect the tree Linux actually received, run:
+
+.. code-block:: bash
+
+  sudo cat /sys/firmware/fdt > running.dtb
+  fdtget running.dtb /soc@0/iommu@14f80000 status
+  fdtget -tx running.dtb /soc@0/pcie@1c20000 iommu-map
+  fdtget -tx running.dtb /soc@0/video-codec@aa00000/video-firmware iommus
+
+The SMMU status should be ``okay``. The PCIe map ends in ``20000 10000``
+and the firmware mapping ends in ``2a02 400``. The phandles depend on
+the OS tree.
 
 Building for vendor TZ
 ----------------------
