@@ -40,8 +40,8 @@ struct qup_se_rsc {
 };
 
 struct geni_se_plat {
-	bool need_firmware_load;
-	bool is_mini_core;
+	bool need_child_probe;
+	bool need_firmware_image;
 	const void *fw;
 	size_t fw_size;
 };
@@ -175,7 +175,6 @@ static void geni_config_common_control(struct qup_se_rsc *rsc)
 
 static int load_se_firmware(struct qup_se_rsc *rsc, const struct elf_se_hdr *hdr)
 {
-	struct geni_se_plat *plat = dev_get_plat(rsc->dev->parent);
 	struct elf_se_hdr tmp_hdr;
 	const u32 *fw_val_arr, *cfg_val_arr;
 	const u8 *cfg_idx_arr;
@@ -186,7 +185,7 @@ static int load_se_firmware(struct qup_se_rsc *rsc, const struct elf_se_hdr *hdr
 		fw_val_arr = (const u32 *)((const u8 *)hdr + hdr->fw_offset);
 		cfg_idx_arr = (const u8 *)hdr + hdr->cfg_idx_offset;
 		cfg_val_arr = (const u32 *)((const u8 *)hdr + hdr->cfg_val_offset);
-	} else if (plat->is_mini_core && IS_ENABLED(CONFIG_QCOM_GENI_MINICORE)) {
+	} else if (IS_ENABLED(CONFIG_QCOM_GENI_MINICORE)) {
 		/*
 		 * Minicore controllers come with pre-configured functionality
 		 * and don't need a firmware download and just need the register
@@ -400,6 +399,11 @@ static u32 geni_se_protocol(phys_addr_t base)
 	return FIELD_GET(FW_REV_PROTOCOL_MSK, readl(base + GENI_FW_REVISION_RO));
 }
 
+static bool geni_se_is_minicore(phys_addr_t base)
+{
+	return readl(base + SE_HW_PARAM_2) & GENI_USE_MINICORES;
+}
+
 static int load_qupfw(struct udevice *wrapper, bool nor_only);
 
 int qcom_geni_load_firmware(phys_addr_t qup_base,
@@ -408,6 +412,7 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 	const struct geni_se_plat *plat = dev_get_plat(dev->parent);
 	const struct elf_se_hdr *hdr = NULL;
 	struct qup_se_rsc rsc;
+	bool minicore;
 	int ret;
 
 	rsc.dev = dev;
@@ -431,25 +436,27 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 		return -EINVAL;
 	}
 
-	if (!plat->is_mini_core) {
+	/* Minicores and programmable engines can share the same wrapper. */
+	minicore = geni_se_is_minicore(rsc.base);
+	if (!plat->fw && (!minicore || IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS))) {
 		/* PCI power sequencing can need I2C before EVT_LAST_STAGE_INIT. */
-		if (!plat->fw) {
-			if (!(gd->flags & GD_FLG_RELOC))
-				return -ENOENT;
+		if (!(gd->flags & GD_FLG_RELOC))
+			return -ENOENT;
 
-			ret = load_qupfw(dev->parent, true);
-			if (ret)
-				return ret;
-		}
+		ret = load_qupfw(dev->parent, true);
+		if (ret)
+			return ret;
+	}
 
-		/* PAS may have programmed and protected this engine. */
-		if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
-			u32 proto = geni_se_protocol(rsc.base);
+	/* PAS may have programmed and protected this engine. */
+	if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
+		u32 proto = geni_se_protocol(rsc.base);
 
-			if (proto != GENI_SE_INVALID_PROTO)
-				return proto == rsc.protocol ? 0 : -ENXIO;
-		}
+		if (proto != GENI_SE_INVALID_PROTO)
+			return proto == rsc.protocol ? 0 : -ENXIO;
+	}
 
+	if (!minicore) {
 		ret = read_elf(plat, rsc.protocol, &hdr);
 		if (ret) {
 			dev_err(dev, "Failed to read ELF: %d\n", ret);
@@ -472,8 +479,9 @@ static int geni_se_of_to_plat(struct udevice *dev)
 	struct resource res;
 	struct geni_se_plat *plat = dev_get_plat(dev);
 
-	plat->need_firmware_load = false;
-	plat->is_mini_core = false;
+	plat->need_child_probe = false;
+	/* PAS starts GSI even when XBL has already loaded every engine. */
+	plat->need_firmware_image = IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS);
 
 	dev_for_each_subnode(child, dev) {
 		if (!ofnode_is_enabled(child))
@@ -482,11 +490,12 @@ static int geni_se_of_to_plat(struct udevice *dev)
 		if (ofnode_read_resource(child, 0, &res))
 			continue;
 
-		if (geni_se_protocol(res.start) == GENI_SE_INVALID_PROTO)
-			plat->need_firmware_load = true;
+		if (geni_se_protocol(res.start) != GENI_SE_INVALID_PROTO)
+			continue;
 
-		if (readl(res.start + SE_HW_PARAM_2) & GENI_USE_MINICORES)
-			plat->is_mini_core = true;
+		plat->need_child_probe = true;
+		if (!geni_se_is_minicore(res.start))
+			plat->need_firmware_image = true;
 	}
 
 	return 0;
@@ -639,11 +648,7 @@ static int qcom_geni_fw_initialise(void)
 			continue;
 
 		plat = dev_get_plat(dev);
-		/* GSI still needs firmware when XBL has loaded all child engines. */
-		if (!plat->need_firmware_load && !IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS))
-			continue;
-
-		if (!plat->is_mini_core && !plat->fw) {
+		if (plat->need_firmware_image && !plat->fw) {
 			if (ret)
 				continue;
 			ret = load_qupfw(dev, false);
@@ -653,7 +658,7 @@ static int qcom_geni_fw_initialise(void)
 			}
 		}
 
-		if (plat->need_firmware_load)
+		if (plat->need_child_probe)
 			probe_children_load_firmware(dev);
 	}
 
