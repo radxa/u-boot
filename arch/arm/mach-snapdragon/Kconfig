@@ -49,6 +49,16 @@ config SYS_CONFIG_NAME
 	  Based on this option include/configs/<CONFIG_SYS_CONFIG_NAME>.h header
 	  will be used for board configuration.
 
+config CMD_RADXACFG
+	bool "radxacfg - manage Radxa XBL settings"
+	depends on SYS_VENDOR = "radxa" && SYS_BOARD = "sc8280xp"
+	depends on QCOM_TZ_STORAGE && EFI_PARTITION
+	select PARTITION_TYPE_GUID
+	select CRC32
+	help
+	  Read and update the EarlyConfig settings used by the Radxa XBL
+	  loader. Changes take effect on the next boot.
+
 config QCOM_GENERATE_MBN
 	bool "Generate an MBN-compatible ELF binary"
 	help

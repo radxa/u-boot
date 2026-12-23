@@ -209,6 +209,20 @@ BL31 is read-only by default. A development build with
 Raw writes can damage the bootloader or partition table. Keep a verified
 backup and a working EDL recovery path.
 
+Embedded USB Debugger
+---------------------
+
+On SC8280XP, XBL reads the Embedded USB Debugger (EUD) setting from the
+``earlyconfig`` partition on the boot NOR. Check the saved value with
+``radxacfg eud``. Use ``radxacfg eud on`` to enable debugging or
+``radxacfg eud off`` to release USB0 for host use. Run ``reset`` to apply
+a change. On Q8B, USB0 is also the EDL port.
+
+Updates require a writable storage service. With TF-A, build BL31 with
+``QTI_STORAGE_WRITE=1``. U-Boot preserves the other settings and verifies
+the new slot by reading it back. Reapplying the same value skips the
+write. The command leaves the UEFI variable store untouched.
+
 USB peripheral mode
 -------------------
 
