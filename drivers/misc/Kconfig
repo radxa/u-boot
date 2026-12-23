@@ -116,12 +116,11 @@ config QCOM_GENI_FW_PAS
 	bool "Hand the QUP firmware to TrustZone before using it"
 	depends on QCOM_GENI && QCOM_SCM
 	help
-	  On platforms where TrustZone controls the access to the QUP serial
-	  engines, the firmware image has to be loaded through the peripheral
-	  authentication service first. TrustZone then programs the engines
-	  it is configured for and releases the access protection, after
-	  which the remaining engines can be loaded directly. Programming an
-	  engine before that locks up the SoC.
+	  Submit the QUP image to the peripheral authentication service
+	  (PAS 19) before programming serial engines. Secure firmware starts
+	  GSI and may load and protect selected engines. U-Boot then loads
+	  the remaining engines it needs. Enable this with secure firmware
+	  that implements QUPV3FW, including TF-A on Makena with QTI_PAS=1.
 
 config QCOM_GENI_MINICORE
 	bool "Support minicores in Qualcomm Generic Interface (GENI) driver"

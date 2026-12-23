@@ -16,6 +16,7 @@
 #include <dm/lists.h>
 #include <dm/uclass-internal.h>
 #include <elf.h>
+#include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -394,6 +395,11 @@ static int read_elf(const struct geni_se_plat *plat, enum geni_se_protocol_type 
 	return -EINVAL;
 }
 
+static u32 geni_se_protocol(phys_addr_t base)
+{
+	return FIELD_GET(FW_REV_PROTOCOL_MSK, readl(base + GENI_FW_REVISION_RO));
+}
+
 static int load_qupfw(struct udevice *wrapper, bool nor_only);
 
 int qcom_geni_load_firmware(phys_addr_t qup_base,
@@ -436,6 +442,14 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 				return ret;
 		}
 
+		/* PAS may have programmed and protected this engine. */
+		if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
+			u32 proto = geni_se_protocol(rsc.base);
+
+			if (proto != GENI_SE_INVALID_PROTO)
+				return proto == rsc.protocol ? 0 : -ENXIO;
+		}
+
 		ret = read_elf(plat, rsc.protocol, &hdr);
 		if (ret) {
 			dev_err(dev, "Failed to read ELF: %d\n", ret);
@@ -456,7 +470,6 @@ static int geni_se_of_to_plat(struct udevice *dev)
 {
 	ofnode child;
 	struct resource res;
-	u32 proto;
 	struct geni_se_plat *plat = dev_get_plat(dev);
 
 	plat->need_firmware_load = false;
@@ -469,11 +482,7 @@ static int geni_se_of_to_plat(struct udevice *dev)
 		if (ofnode_read_resource(child, 0, &res))
 			continue;
 
-		proto = readl(res.start + GENI_FW_REVISION_RO);
-		proto &= FW_REV_PROTOCOL_MSK;
-		proto >>= FW_REV_PROTOCOL_SHFT;
-
-		if (proto == GENI_SE_INVALID_PROTO)
+		if (geni_se_protocol(res.start) == GENI_SE_INVALID_PROTO)
 			plat->need_firmware_load = true;
 
 		if (readl(res.start + SE_HW_PARAM_2) & GENI_USE_MINICORES)
@@ -541,7 +550,6 @@ static void probe_children_load_firmware(struct udevice *dev)
 	ofnode child;
 	struct udevice *child_dev;
 	struct resource res;
-	u32 proto;
 	int ret;
 
 	dev_for_each_subnode(child, dev) {
@@ -551,11 +559,7 @@ static void probe_children_load_firmware(struct udevice *dev)
 		if (ofnode_read_resource(child, 0, &res))
 			continue;
 
-		proto = readl(res.start + GENI_FW_REVISION_RO);
-		proto &= FW_REV_PROTOCOL_MSK;
-		proto >>= FW_REV_PROTOCOL_SHFT;
-
-		if (proto != GENI_SE_INVALID_PROTO)
+		if (geni_se_protocol(res.start) != GENI_SE_INVALID_PROTO)
 			continue;
 
 		ret = 0;
@@ -599,7 +603,7 @@ static int load_qupfw(struct udevice *wrapper, bool nor_only)
 		return -EIO;
 	}
 
-	/* Vendor firmware owns some engines and unlocks the rest after PAS. */
+	/* PAS starts the GSI and may also initialise individual engines. */
 	if (IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS)) {
 		ret = qcom_pas_load(QCOM_PAS_ID_QUPV3FW, buf, len, true);
 		if (ret) {
@@ -635,7 +639,8 @@ static int qcom_geni_fw_initialise(void)
 			continue;
 
 		plat = dev_get_plat(dev);
-		if (!plat->need_firmware_load)
+		/* GSI still needs firmware when XBL has loaded all child engines. */
+		if (!plat->need_firmware_load && !IS_ENABLED(CONFIG_QCOM_GENI_FW_PAS))
 			continue;
 
 		if (!plat->is_mini_core && !plat->fw) {
@@ -648,7 +653,8 @@ static int qcom_geni_fw_initialise(void)
 			}
 		}
 
-		probe_children_load_firmware(dev);
+		if (plat->need_firmware_load)
+			probe_children_load_firmware(dev);
 	}
 
 	return 0;
