@@ -181,6 +181,46 @@ BL31 is read-only by default. A development build with
 Raw writes can damage the bootloader or partition table. Keep a verified
 backup and a working EDL recovery path.
 
+USB peripheral mode
+-------------------
+
+On the Radxa boards, U-Boot uses the primary Type-C port (USB0) as a
+peripheral. On Q8B this is the port used for EDL. The other Type-C port
+and the multiport controller remain hosts. These roles apply only to the
+U-Boot control tree. The OS supplies its own USB configuration.
+
+Connect the cable before starting the gadget. A SuperSpeed cable and
+host allow a 5 Gbit/s link. A USB 2.0 connection supports 480 Mbit/s.
+U-Boot samples the connector orientation when it starts the PHY. After
+flipping the plug, stop the command with Ctrl-C and start it again.
+
+Use ``fastboot usb 0`` or ``run fastboot`` to start Fastboot. On the host,
+``fastboot getvar max-download-size`` reports the buffer size and
+``fastboot stage image.bin`` downloads a file to ``fastboot_addr_r``.
+Use ``fastboot continue`` to return to the prompt. Fastboot flash and
+erase commands still target MMC device 0.
+
+To transfer up to 32 MiB to RAM with DFU, run::
+
+  => setenv dfu_alt_info test ram ${fastboot_addr_r} 2000000
+  => dfu 0 ram 0
+
+Use ``dfu-util -a test -D image.bin`` on the host. An upload with
+``dfu-util -a test -U readback.bin`` reads the entire configured region.
+Set the size in hexadecimal to match the file for a byte comparison.
+
+To test USB mass storage without exposing a physical disk, use the same
+RAM as a temporary 32 MiB disk. This clears the previous download::
+
+  => mw.b ${fastboot_addr_r} 0 2000000
+  => blkmap create gadget
+  => blkmap map gadget 0 10000 mem ${fastboot_addr_r}
+  => blkmap get gadget dev ramdev
+  => ums 0 blkmap ${ramdev}:0
+
+Flush writes and eject the disk on the host before pressing Ctrl-C in
+U-Boot. Run ``blkmap destroy gadget`` before reusing the download buffer.
+
 Q8B boot console with TF-A
 --------------------------
 
@@ -205,8 +245,9 @@ The OS needs its own display driver.
 Limitations
 -----------
 
-- USB works at high-speed only, there are no drivers for the SuperSpeed PHYs.
-- No Ethernet or audio support.
+- USB roles are fixed in U-Boot. The multiport controller lacks a
+  SuperSpeed PHY driver.
+- Audio is unsupported.
 - The vendor firmware target leaves display support disabled. The TF-A
   target supports the onboard HDMI path only. USB-C display output, DSI,
   hotplug after boot and compressed modes are unsupported.
