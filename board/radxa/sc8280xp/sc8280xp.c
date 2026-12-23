@@ -3,7 +3,10 @@
  * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
  */
 
+#include <dm.h>
+#include <dm/device-internal.h>
 #include <dm/ofnode.h>
+#include <dm/uclass-internal.h>
 #include <env.h>
 #include <errno.h>
 #include <gzip.h>
@@ -107,6 +110,21 @@ static int radxa_load_os_fdt(const char *compat, void *dest)
 	return 0;
 }
 
+/* XBL latches EUD at boot. Leave the gadget bound for use through its hub. */
+static void radxa_reserve_eud_port(void)
+{
+	ofnode node = ofnode_get_aliases_node("eud-usb");
+	struct udevice *host;
+	int ret;
+
+	if (!ofnode_valid(node) || !radxa_eud_enabled())
+		return;
+
+	ret = uclass_find_device_by_ofnode(UCLASS_USB, node, &host);
+	if (!ret && device_unbind(host))
+		log_warning("Could not reserve USB0 for EUD\n");
+}
+
 void qcom_late_init(void)
 {
 	const char *compat = ofnode_read_string(ofnode_root(), "compatible");
@@ -123,6 +141,9 @@ void qcom_late_init(void)
 		env_set("fdtfile", NULL);
 		return;
 	}
+
+	if (IS_ENABLED(CONFIG_CMD_RADXACFG) && IS_ENABLED(CONFIG_USB_DWC3_QCOM_SMB2351))
+		radxa_reserve_eud_port();
 
 	/* The EL2 variant gives Linux ownership of the PCIe SMMU. */
 	if (current_el() == 2) {

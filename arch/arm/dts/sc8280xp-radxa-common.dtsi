@@ -6,6 +6,10 @@
 #include "sc8280xp-radxa-base.dtsi"
 
 / {
+	aliases {
+		eud-usb = &usb_0_dwc3;
+	};
+
 	pmic-glink {
 		compatible = "qcom,sc8280xp-pmic-glink", "qcom,pmic-glink";
 		#address-cells = <1>;
@@ -494,6 +498,44 @@
 	status = "okay";
 };
 
+&spmi_bus {
+	pmic@8 {
+		compatible = "qcom,smb2351", "qcom,spmi-pmic";
+		reg = <0x8 SPMI_USID>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		typec@1500 {
+			compatible = "qcom,smb2351-typec";
+			reg = <0x1500>;
+
+			port {
+				smb2351_0_hs: endpoint {
+					remote-endpoint = <&usb_0_dwc3_hs>;
+				};
+			};
+		};
+	};
+
+	pmic@a {
+		compatible = "qcom,smb2351", "qcom,spmi-pmic";
+		reg = <0xa SPMI_USID>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		typec@1500 {
+			compatible = "qcom,smb2351-typec";
+			reg = <0x1500>;
+
+			port {
+				smb2351_1_hs: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
 &tlmm {
 	gpio-reserved-ranges = <74 6>, /* QSPI Flash */
 			       <125 5>; /* SPI (TPM) */
@@ -649,7 +691,12 @@
 };
 
 &usb_0_dwc3 {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+};
+
+&usb_0_dwc3_hs {
+	remote-endpoint = <&smb2351_0_hs>;
 };
 
 &usb_0_hsphy {
@@ -676,7 +723,12 @@
 };
 
 &usb_1_dwc3 {
-	dr_mode = "host";
+	dr_mode = "otg";
+	usb-role-switch;
+};
+
+&usb_1_dwc3_hs {
+	remote-endpoint = <&smb2351_1_hs>;
 };
 
 &usb_1_hsphy {

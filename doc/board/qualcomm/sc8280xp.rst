@@ -223,24 +223,34 @@ Updates require a writable storage service. With TF-A, build BL31 with
 the new slot by reading it back. Reapplying the same value skips the
 write. The command leaves the UEFI variable store untouched.
 
-USB peripheral mode
--------------------
+USB Type-C
+----------
 
-On the Radxa boards, U-Boot uses the primary Type-C port (USB0) as a
-peripheral. On Q8B this is the port used for EDL. The other Type-C port
-and the multiport controller remain hosts. These roles apply only to the
-U-Boot control tree. The OS supplies its own USB configuration.
+The Radxa control tree connects USB0 and USB1 to their respective
+SMB2351 controllers. Each PMIC detects attachment and manages VBUS
+autonomously, so U-Boot can use either port without starting ADSP.
+When XBL enables EUD, U-Boot reserves USB0 for peripheral use.
+The multiport controller remains a host. The OS uses its own USB tree.
 
-Connect the cable before starting the gadget. A SuperSpeed cable and
-host allow a 5 Gbit/s link. A USB 2.0 connection supports 480 Mbit/s.
-U-Boot samples the connector orientation when it starts the PHY. After
-flipping the plug, stop the command with Ctrl-C and start it again.
+Connect devices before starting USB. Run ``usb start`` and ``usb tree``
+to enumerate and inspect host ports. After changing cables, use
+``usb reset`` to scan again. A port connected to a PC or with no partner
+is skipped during host enumeration. U-Boot samples the role and plug
+orientation at controller start. It does not negotiate USB PD role swaps
+or change roles while a command is using the port.
 
-Use ``fastboot usb 0`` or ``run fastboot`` to start Fastboot. On the host,
-``fastboot getvar max-download-size`` reports the buffer size and
-``fastboot stage image.bin`` downloads a file to ``fastboot_addr_r``.
-Use ``fastboot continue`` to return to the prompt. Fastboot flash and
-erase commands still target MMC device 0.
+Stop a running gadget with Ctrl-C or its protocol's exit command.
+Run ``usb stop`` before changing an active host port to peripheral use.
+A SuperSpeed cable and host allow a 5 Gbit/s link. A USB 2.0 connection
+supports 480 Mbit/s.
+
+Use ``fastboot usb 0`` or ``run fastboot`` on USB0, or ``fastboot usb 1``
+on USB1. On the host, ``fastboot getvar max-download-size`` reports the
+buffer size and ``fastboot stage image.bin`` downloads a file to
+``fastboot_addr_r``. Use ``fastboot continue`` to return to the prompt.
+Fastboot flash and erase commands still target MMC device 0.
+The examples below use USB0. For USB1, change the first argument of
+``dfu`` or ``ums`` to ``1``.
 
 To transfer up to 32 MiB to RAM with DFU, run::
 
@@ -287,8 +297,7 @@ The OS needs its own display driver.
 Limitations
 -----------
 
-- USB roles are fixed in U-Boot. The multiport controller lacks a
-  SuperSpeed PHY driver.
+- The multiport controller lacks a SuperSpeed PHY driver.
 - Audio is unsupported.
 - The vendor firmware target leaves display support disabled. The TF-A
   target supports the onboard HDMI path only. USB-C display output, DSI,
