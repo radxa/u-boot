@@ -332,6 +332,14 @@ static int usb_hub_port_reset(struct usb_device *dev, int port,
 	}
 
 	if (tries == MAX_TRIES) {
+		/*
+		 * A SuperSpeed device may leave the USB 2.0 port during
+		 * reset. Allow all retries for devices that reconnect.
+		 */
+		if ((portchange & USB_PORT_STAT_C_CONNECTION) &&
+		    !(portstatus & USB_PORT_STAT_CONNECTION))
+			return -ENOTCONN;
+
 		debug("Cannot enable port %i after %i retries, " \
 		      "disabling port.\n", port + 1, MAX_TRIES);
 		debug("Maybe the USB cable is bad?\n");
@@ -378,7 +386,7 @@ int usb_hub_port_connect_change(struct usb_device *dev, int port)
 	/* Reset the port */
 	ret = usb_hub_port_reset(dev, port, &portstatus);
 	if (ret < 0) {
-		if (ret != -ENXIO)
+		if (ret != -ENXIO && ret != -ENOTCONN)
 			printf("cannot reset port %i!?\n", port + 1);
 		return ret;
 	}
