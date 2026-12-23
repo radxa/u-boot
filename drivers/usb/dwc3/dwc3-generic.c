@@ -25,6 +25,7 @@ struct dwc3_generic_plat {
 	fdt_addr_t base;
 	u32 maximum_speed;
 	enum usb_dr_mode dr_mode;
+	const struct dwc3_glue_ops *role_switch;
 };
 
 struct dwc3_generic_priv {
@@ -41,6 +42,33 @@ struct dwc3_generic_host_priv {
 	struct udevice *vbus_supply;
 };
 
+static int dwc3_select_role(struct udevice *dev, enum usb_dr_mode mode)
+{
+	struct dwc3_generic_plat *plat = dev_get_plat(dev);
+	const struct dwc3_glue_ops *ops = plat->role_switch;
+	struct udevice *sibling;
+
+	if (!ops)
+		return 0;
+
+	/* The host and gadget share the same core and PHYs. */
+	device_foreach_child(sibling, dev->parent) {
+		if (sibling != dev && device_active(sibling) &&
+		    ofnode_equal(dev_ofnode(sibling), dev_ofnode(dev)))
+			return -EBUSY;
+	}
+
+	return ops->glue_set_role(dev, mode);
+}
+
+static void dwc3_release_role(struct udevice *dev)
+{
+	struct dwc3_generic_plat *plat = dev_get_plat(dev);
+
+	if (plat->role_switch)
+		plat->role_switch->glue_set_role(dev, USB_DR_MODE_UNKNOWN);
+}
+
 static int dwc3_generic_probe(struct udevice *dev,
 			      struct dwc3_generic_priv *priv,
 			      enum usb_dr_mode mode)
@@ -50,6 +78,10 @@ static int dwc3_generic_probe(struct udevice *dev,
 	struct dwc3 *dwc3 = &priv->dwc3;
 	struct dwc3_glue_data *glue = dev_get_plat(dev->parent);
 	struct clk __maybe_unused clk;
+
+	rc = dwc3_select_role(dev, mode);
+	if (rc)
+		return rc;
 
 	dwc3->dev = dev;
 	dwc3->maximum_speed = plat->maximum_speed;
@@ -92,7 +124,7 @@ static int dwc3_generic_probe(struct udevice *dev,
 		rc = clk_enable(&priv->ref_clk);
 		if (rc && rc != -ENOSYS) {
 			dev_err(dev, "failed to enable ref clock: %d\n", rc);
-			return rc;
+			goto err_clk;
 		}
 
 		dwc3->ref_clk = &priv->ref_clk;
@@ -150,6 +182,7 @@ static int dwc3_generic_probe(struct udevice *dev,
 err_clk:
 	if (dwc3->ref_clk)
 		clk_disable(dwc3->ref_clk);
+	dwc3_release_role(dev);
 
 	return rc;
 }
@@ -175,6 +208,7 @@ static int dwc3_generic_remove(struct udevice *dev,
 		clk_disable(dwc3->ref_clk);
 
 	unmap_physmem(dwc3->regs, MAP_NOCACHE);
+	dwc3_release_role(dev);
 
 	return 0;
 }
@@ -271,15 +305,19 @@ static int dwc3_generic_host_probe(struct udevice *dev)
 	/* Does not return an error if regulator is invalid - but does so when DM_REGULATOR is disabled */
 	rc = regulator_set_enable_if_allowed(priv->vbus_supply, true);
 	if (rc && rc != -ENOSYS)
-		return rc;
+		goto err_remove;
 
 	hccr = (struct xhci_hccr *)priv->gen_priv.base;
 	hcor = (struct xhci_hcor *)(priv->gen_priv.base +
 			HC_LENGTH(xhci_readl(&(hccr)->cr_capbase)));
 
 	rc = xhci_register(dev, hccr, hcor);
-	if (rc)
-		regulator_set_enable_if_allowed(priv->vbus_supply, false);
+	if (!rc)
+		return 0;
+
+	regulator_set_enable_if_allowed(priv->vbus_supply, false);
+err_remove:
+	dwc3_generic_remove(dev, &priv->gen_priv);
 
 	return rc;
 }
@@ -519,8 +557,7 @@ static void dwc3_qcom_select_utmi_clk(void __iomem *qscratch_base)
 			  PIPE_UTMI_CLK_DIS);
 }
 
-static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
-				     enum usb_dr_mode mode)
+static int dwc3_qcom_configure(struct udevice *dev, enum usb_dr_mode mode, bool dual_role)
 {
 	struct dwc3_glue_data *glue = dev_get_plat(dev);
 	fdt_addr_t regs = glue->regs;
@@ -533,14 +570,40 @@ static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
 	qscratch_base = map_physmem(regs, 0x400, MAP_NOCACHE);
 	if (IS_ERR_OR_NULL(qscratch_base)) {
 		log_err("%s: Invalid qscratch base address\n", dev->name);
-		return;
+		return -EINVAL;
 	}
 
-	if (dwc3_qcom_needs_utmi_clk(dev))
+	if ((!dual_role || mode != USB_DR_MODE_UNKNOWN) && dwc3_qcom_needs_utmi_clk(dev))
 		dwc3_qcom_select_utmi_clk(qscratch_base);
 
-	if (mode != USB_DR_MODE_HOST)
+	if (dual_role)
+		dwc3_qcom_vbus_override_enable(qscratch_base, mode == USB_DR_MODE_PERIPHERAL);
+	else if (mode != USB_DR_MODE_HOST)
 		dwc3_qcom_vbus_override_enable(qscratch_base, true);
+	unmap_physmem(qscratch_base, MAP_NOCACHE);
+
+	return 0;
+}
+
+static void dwc3_qcom_glue_configure(struct udevice *dev, int index,
+				     enum usb_dr_mode mode)
+{
+	dwc3_qcom_configure(dev, mode, false);
+}
+
+static int dwc3_qcom_set_role(struct udevice *dev, enum usb_dr_mode mode)
+{
+	int role;
+
+	if (mode != USB_DR_MODE_UNKNOWN) {
+		role = dwc3_qcom_smb2351_get_role(dev_ofnode(dev));
+		if (role < 0)
+			return role;
+		if (role != mode)
+			return -ENODEV;
+	}
+
+	return dwc3_qcom_configure(dev->parent, mode, true);
 }
 
 /* In cases where there is no dwc3 node and it's flattened into the glue node */
@@ -557,6 +620,12 @@ static const struct dwc3_glue_ops qcom_ops = {
 	.glue_configure = dwc3_qcom_glue_configure,
 };
 
+static const struct dwc3_glue_ops sc8280xp_ops = {
+	.glue_configure = dwc3_qcom_glue_configure,
+	.glue_set_role = CONFIG_IS_ENABLED(USB_DWC3_QCOM_SMB2351) ?
+			 dwc3_qcom_set_role : NULL,
+};
+
 static const struct dwc3_glue_ops qcom_flat_dt_ops = {
 	.glue_configure = dwc3_qcom_glue_configure,
 	.glue_get_ctrl_dev = dwc3_flat_dt_get_ctrl_dev,
@@ -568,6 +637,8 @@ static const struct dwc3_glue_ops rk_ops = {
 
 static int dwc3_glue_bind_common(struct udevice *parent, ofnode node)
 {
+	const struct dwc3_glue_ops *ops = (void *)dev_get_driver_data(parent);
+	struct dwc3_generic_plat *plat;
 	const char *name = ofnode_get_name(node);
 	const char *driver;
 	enum usb_dr_mode dr_mode;
@@ -603,6 +674,22 @@ static int dwc3_glue_bind_common(struct udevice *parent, ofnode node)
 		debug("%s: not able to bind usb device mode\n",
 		      __func__);
 		return ret;
+	}
+
+	/* Bind both interfaces, then sample the cable at each probe. */
+	if (dr_mode == USB_DR_MODE_OTG && ops && ops->glue_set_role &&
+	    ofnode_read_bool(node, "usb-role-switch")) {
+		struct udevice *host;
+
+		ret = device_bind_driver_to_node(parent, "dwc3-generic-host",
+						 name, node, &host);
+		if (ret)
+			return ret;
+
+		plat = dev_get_plat(dev);
+		plat->role_switch = ops;
+		plat = dev_get_plat(host);
+		plat->role_switch = ops;
 	}
 
 	return 0;
@@ -735,12 +822,13 @@ int dwc3_glue_probe(struct udevice *dev)
 	}
 
 	while (child) {
-		enum usb_dr_mode dr_mode;
+		struct dwc3_generic_plat *plat = dev_get_plat(child);
 
-		dr_mode = usb_get_dr_mode(dev_ofnode(child));
+		/* A dual-role core is configured when a driver claims it. */
+		if (ops && ops->glue_configure &&
+		    !(ops->glue_set_role && plat && plat->role_switch))
+			ops->glue_configure(dev, index, usb_get_dr_mode(dev_ofnode(child)));
 		device_find_next_child(&child);
-		if (ops && ops->glue_configure)
-			ops->glue_configure(dev, index, dr_mode);
 		index++;
 	}
 
@@ -773,6 +861,7 @@ static const struct udevice_id dwc3_glue_ids[] = {
 	{ .compatible = "rockchip,rk3588-dwc3", .data = (ulong)&rk_ops },
 	{ .compatible = "spacemit,k1-dwc3", .data = (ulong)&rk_ops },
 	{ .compatible = "spacemit,k3-dwc3", .data = (ulong)&rk_ops },
+	{ .compatible = "qcom,sc8280xp-dwc3", .data = (ulong)&sc8280xp_ops },
 	{ .compatible = "qcom,dwc3", .data = (ulong)&qcom_ops },
 	{ .compatible = "qcom,snps-dwc3", .data = (ulong)&qcom_flat_dt_ops },
 	{ .compatible = "fsl,imx8mp-dwc3", .data = (ulong)&imx8mp_ops },

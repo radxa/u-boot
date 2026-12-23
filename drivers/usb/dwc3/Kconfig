@@ -32,6 +32,15 @@ config USB_DWC3_GENERIC
 	  Select this for Xilinx ZynqMP and similar Platforms.
 	  This wrapper supports Host and Peripheral operation modes.
 
+config USB_DWC3_QCOM_SMB2351
+	bool "Qualcomm DWC3 role detection with SMB2351"
+	depends on USB_DWC3_GENERIC && PMIC_QCOM && USB_XHCI_DWC3
+	depends on USB_HOST && DM_USB_GADGET && USB_DWC3_GADGET
+	help
+	  Read the negotiated Type-C attachment from the SMB2351 PMIC
+	  when starting a host or gadget controller, without loading ADSP.
+	  The PMIC controls VBUS autonomously.
+
 config SPL_USB_DWC3_GENERIC
 	bool "Generic implementation of a DWC3 wrapper (aka dwc3 glue) for the SPL"
 	depends on SPL_DM_USB && USB_DWC3 && SPL_MISC

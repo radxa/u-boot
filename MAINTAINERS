@@ -661,6 +661,7 @@ F:	drivers/phy/qcom/
 F:	drivers/serial/serial_msm.c
 F:	drivers/serial/serial_msm_geni.c
 F:	drivers/spmi/spmi-msm.c
+F:	drivers/usb/dwc3/dwc3-qcom*.c
 F:	drivers/usb/host/ehci-msm.c
 N:	qcom
 N:	snapdragon

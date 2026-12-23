@@ -22,9 +22,13 @@ struct dwc3_glue_data {
 
 struct dwc3_glue_ops {
 	int (*glue_get_ctrl_dev)(struct udevice *parent, ofnode *node);
+	/* Claim a shared core for a matching cable, or release it with UNKNOWN. */
+	int (*glue_set_role)(struct udevice *dev, enum usb_dr_mode mode);
 	void (*glue_configure)(struct udevice *dev, int index,
 			       enum usb_dr_mode mode);
 };
+
+int dwc3_qcom_smb2351_get_role(ofnode node);
 
 int dwc3_glue_bind(struct udevice *parent);
 int dwc3_glue_probe(struct udevice *dev);
