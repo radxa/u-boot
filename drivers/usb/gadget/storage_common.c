@@ -624,7 +624,7 @@ static int fsg_lun_open(struct fsg_lun *curlun, unsigned int num_sectors,
 	ro = curlun->initially_ro;
 
 	curlun->ro = ro;
-	curlun->file_length = num_sectors * sector_size;
+	curlun->file_length = (loff_t)num_sectors * sector_size;
 	curlun->num_sectors = num_sectors;
 	curlun->blksize = sector_size;
 	curlun->blkbits = order_base_2(sector_size >> 9) + 9;
