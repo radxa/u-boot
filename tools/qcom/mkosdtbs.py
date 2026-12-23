@@ -28,7 +28,11 @@ def build(args, tmp):
         data = dtb.read_bytes()
         if len(data) > 2 * 1024 * 1024:
             raise ValueError(f'{dtb}: exceeds 2 MiB')
-        (tmp / f'{i}.gz').write_bytes(gzip.compress(data, mtime=0))
+        # gzip.compress(..., mtime=0) may inherit zlib's host OS byte.
+        with (tmp / f'{i}.gz').open('wb') as output:
+            with gzip.GzipFile(filename='', mode='wb', fileobj=output,
+                               compresslevel=9, mtime=0) as stream:
+                stream.write(data)
         images.append(f"""
         fdt-{i} {{
             description = "{compat}";
