@@ -147,8 +147,7 @@ struct rpmh_vreg_hw_data {
  *				wait for an ACK from RPMh before continuing even
  *				if it corresponds to a strictly lower power
  *				state (e.g. enabled --> disabled).
- * @enabled:			Flag indicating if the regulator is enabled or
- *				not
+ * @enabled:			Enable count, or -EINVAL before the first vote
  * @bypassed:			Boolean indicating if the regulator is in
  *				bypass (pass-through) mode or not.  This is
  *				only used by BOB rpmh-regulator resources.
@@ -385,6 +384,10 @@ static int rpmh_regulator_set_enable_state(struct udevice *rdev,
 
 	if (vreg->enabled <= 0 && !enable)
 		return 0;
+	if (!enable && vreg->enabled > 1) {
+		vreg->enabled--;
+		return 0;
+	}
 	if (vreg->enabled >= 1 && enable) {
 		vreg->enabled++;
 		return 0;
