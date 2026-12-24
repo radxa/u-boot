@@ -303,6 +303,7 @@ static int qcom_tz_storage_scm_bind(struct udevice *dev)
 }
 
 static const struct udevice_id qcom_tz_storage_scm_ids[] = {
+	{ .compatible = "qcom,scm-sc7280" },
 	{ .compatible = "qcom,scm-sc8280xp" },
 	{ }
 };
