@@ -265,6 +265,13 @@ config DM_REGULATOR_GPIO
 	  features for gpio regulators. The driver implements get/set for
 	  voltage value.
 
+config DM_REGULATOR_QCOM_REFGEN
+	bool "Qualcomm reference generator"
+	depends on DM_REGULATOR && ARCH_SNAPDRAGON
+	help
+	  Control the shared reference generator used by the display
+	  and USB PHYs on SM8250 and compatible platforms.
+
 config DM_REGULATOR_QCOM_RPMH
 	bool "Enable driver model for Qualcomm RPMh regulator"
 	depends on DM_REGULATOR && QCOM_RPMH
