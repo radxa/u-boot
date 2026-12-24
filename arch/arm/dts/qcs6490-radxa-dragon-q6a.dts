@@ -2,6 +2,77 @@
 
 #include <arm64/qcom/qcs6490-radxa-dragon-q6a.dts>
 
+/ {
+	hdmi-bridge {
+		compatible = "radxa,ra620";
+
+		pinctrl-0 = <&dp_hot_plug_det>;
+		pinctrl-names = "default";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				hdmi_bridge_in: endpoint {
+					remote-endpoint = <&usb_dp_qmpphy_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				hdmi_bridge_out: endpoint {
+					remote-endpoint = <&hdmi_connector_in>;
+				};
+			};
+		};
+	};
+
+	hdmi-connector {
+		compatible = "hdmi-connector";
+		label = "hdmi";
+		type = "a";
+
+		port {
+			hdmi_connector_in: endpoint {
+				remote-endpoint = <&hdmi_bridge_out>;
+			};
+		};
+	};
+};
+
+&dp_hot_plug_det {
+	bias-disable;
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dp {
+	status = "okay";
+};
+
+&mdss_dp_out {
+	data-lanes = <0 1>;
+};
+
+&usb_1_qmpphy {
+	vdda-phy-supply = <&vreg_l1b_0p912>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	/delete-property/ orientation-switch;
+	status = "okay";
+};
+
+/* The other lane pair is wired to USB-A. */
+&usb_dp_qmpphy_out {
+	data-lanes = <0 1>;
+	remote-endpoint = <&hdmi_bridge_in>;
+};
+
 /* Limit both SDCC core clocks to 50 MHz during boot. */
 &sdhc_1 {
 	max-frequency = <50000000>;

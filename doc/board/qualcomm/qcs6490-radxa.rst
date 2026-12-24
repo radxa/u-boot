@@ -4,7 +4,7 @@ Radxa Dragon Q6A
 ================
 
 The Q6A uses the Qualcomm QCS6490 SoC. The Radxa configuration fragment
-builds a serial console image for the ``kodiak_radxa`` TF-A platform on
+builds U-Boot for the ``kodiak_radxa`` TF-A platform on
 boards with the LE2 SPI NOR layout.
 
 Build U-Boot
@@ -38,12 +38,27 @@ date registers of the onboard M41T11::
     => i2c dev 10
     => i2c md 68 0 7
 
+Onboard HDMI
+------------
+
+Connect and power on the monitor before starting the board. The default
+build mirrors the serial console on HDMI through the onboard RA620 bridge.
+Two DisplayPort lanes carry RGB video at up to 60 Hz.
+U-Boot tries the highest common link rate first, then lower rates if
+training fails. It selects the largest progressive mode that fits the
+trained link and the display processor's clock budget. The single
+display pipe on SC7280 accepts up to 2400 pixels per line. Detailed
+EDID timings can use reduced blanking.
+
+The other lane pair is wired to USB-A. No USB-C negotiation is required.
+Without a monitor, use the serial console.
+
 Radxa Display 10FHD
 -------------------
 
-For the AD003 panel, apply the display fragment after the TF-A fragment.
-The build uses ``fdtoverlay`` to merge the bundled 10FHD overlay into the
-U-Boot control device tree::
+To use the AD003 panel instead of HDMI, apply the display fragment after the
+TF-A fragment. The build uses ``fdtoverlay`` to merge the bundled 10FHD
+overlay into the U-Boot control device tree::
 
     make O=out-dsi qcom_defconfig qcom_qcs6490_radxa_tfa.config \
         qcom_qcs6490_radxa_10fhd.config

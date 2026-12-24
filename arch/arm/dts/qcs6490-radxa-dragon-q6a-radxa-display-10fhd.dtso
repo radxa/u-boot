@@ -37,6 +37,10 @@
 	status = "okay";
 };
 
+&mdss_dp {
+	status = "disabled";
+};
+
 &mdss_dsi {
 	vdda-supply = <&vreg_l6b_1p2>;
 	#address-cells = <1>;
