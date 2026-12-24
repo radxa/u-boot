@@ -8,6 +8,9 @@ static const struct dpu_intf sc7280_intfs[] = {
 	{
 		.type = DPU_INTF_DSI, .port = 0, .id = 1, .base = 0x35000,
 		.underrun_irq = BIT(26), .vsync_irq = BIT(27),
+	}, {
+		.type = DPU_INTF_DP, .port = 2, .id = 0, .base = 0x34000,
+		.underrun_irq = BIT(24), .vsync_irq = BIT(25),
 	},
 };
 

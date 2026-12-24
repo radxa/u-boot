@@ -23,13 +23,17 @@ config VIDEO_QCOM_DSI
 	  a 7 nm D-PHY.
 
 config VIDEO_QCOM_DP
-	bool "Qualcomm standalone DisplayPort transmitter"
+	bool "Qualcomm DisplayPort transmitter"
 	depends on VIDEO_QCOM && PHY && DM_REGULATOR && VIDEO_BRIDGE
-	depends on CLK_QCOM_SC8280XP && INTERCONNECT_QCOM_SC8280XP
-	select CLK_QCOM_DISPCC_SC8280XP
-	select PHY_QCOM_DP
+	depends on (CLK_QCOM_SC7280 && INTERCONNECT_QCOM_SC7280) || \
+		   (CLK_QCOM_SC8280XP && INTERCONNECT_QCOM_SC8280XP)
+	select CLK_QCOM_DISPCC_SC7280 if CLK_QCOM_SC7280
+	select CLK_QCOM_DISPCC_SC8280XP if CLK_QCOM_SC8280XP
+	select PHY_QCOM_DP if CLK_QCOM_SC8280XP
+	select PHY_QCOM_QMP_COMBO if CLK_QCOM_SC7280
+	select PHY_QCOM_QMP_COMBO_DP if CLK_QCOM_SC7280
 	help
-	  Drive a DisplayPort sink through a four-lane link to an external bridge.
+	  Drive an external bridge over two or four fixed DisplayPort lanes.
 	  The boot console uses uncompressed 8-bit RGB, up to 60 Hz.
 
 config VIDEO_QCOM_DP_MODES

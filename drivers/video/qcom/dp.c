@@ -348,6 +348,7 @@ static const struct dm_display_ops dp_ops = {
 };
 
 static const struct udevice_id dp_ids[] = {
+	{ .compatible = "qcom,sc7280-dp", .data = 2 },
 	{ .compatible = "qcom,sc8280xp-dp", .data = 4 },
 	{ }
 };

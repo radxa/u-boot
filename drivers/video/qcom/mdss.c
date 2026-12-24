@@ -69,6 +69,13 @@ int qcom_mdss_get_sink(struct udevice *dev, enum uclass_id id, unsigned int lane
 	if (!ofnode_valid(node) || !ofnode_is_enabled(node))
 		return -ENODEV;
 
+	/* A combo PHY sits between the DP controller and the bridge. */
+	if (id == UCLASS_VIDEO_BRIDGE && ofnode_read_bool(node, "#phy-cells")) {
+		node = ofnode_graph_get_remote_node(node, 0, -1);
+		if (!ofnode_valid(node) || !ofnode_is_enabled(node))
+			return -ENODEV;
+	}
+
 	return uclass_get_device_by_ofnode(id, node, sink);
 }
 
