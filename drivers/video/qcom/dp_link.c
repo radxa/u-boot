@@ -50,9 +50,9 @@ static int dp_set_levels(struct qcom_dp *dp, unsigned int swing, unsigned int pr
 {
 	struct phy_configure_opts_dp opts = {
 		.set_voltages = true,
-		.lanes = DP_LANES,
+		.lanes = dp->lanes,
 	};
-	u8 lane[DP_LANES];
+	u8 lane[DP_MAX_LANES];
 	u8 setting = swing | (pre << DPCD_TRAINING_LANEX_SET_PE_SHIFT);
 	int i, ret;
 
@@ -61,7 +61,7 @@ static int dp_set_levels(struct qcom_dp *dp, unsigned int swing, unsigned int pr
 	if (pre == 3 - swing)
 		setting |= DPCD_TRAINING_LANEX_SET_MAX_PE_MASK;
 
-	for (i = 0; i < DP_LANES; i++) {
+	for (i = 0; i < dp->lanes; i++) {
 		opts.voltage[i] = swing;
 		opts.pre[i] = pre;
 		lane[i] = setting;
@@ -71,16 +71,16 @@ static int dp_set_levels(struct qcom_dp *dp, unsigned int swing, unsigned int pr
 	if (ret)
 		return ret;
 
-	return qcom_dp_write(dp, DPCD_TRAINING_LANE0_SET, lane, sizeof(lane));
+	return qcom_dp_write(dp, DPCD_TRAINING_LANE0_SET, lane, dp->lanes);
 }
 
-/* The PHY applies one common setting to all four lanes. */
+/* The PHY applies one common setting to all active lanes. */
 static int dp_adjust_levels(struct qcom_dp *dp, const u8 *request)
 {
 	unsigned int swing = 0, pre = 0;
 	int i;
 
-	for (i = 0; i < DP_LANES; i++) {
+	for (i = 0; i < dp->lanes; i++) {
 		unsigned int level = request[i / 2] >> (4 * (i % 2));
 
 		swing = max(swing, level & 3);
@@ -102,8 +102,11 @@ static void dp_training_delay(struct qcom_dp *dp, bool cr)
 
 static int dp_train_phase(struct qcom_dp *dp, int pattern)
 {
-	u8 value = pattern | DPCD_TP_SET_SCRAMB_DIS_MASK;
+	/* TPS4 uses DPCD encoding 7 and requires scrambling. */
+	u8 value = pattern == 4 ? 7 : pattern | DPCD_TP_SET_SCRAMB_DIS_MASK;
 	u8 status[6];
+	u8 cr = dp->lanes == 1 ? 0x01 : 0x11;
+	u8 eq = dp->lanes == 1 ? 0x07 : 0x77;
 	int ret, i;
 	u32 val;
 
@@ -131,13 +134,15 @@ static int dp_train_phase(struct qcom_dp *dp, int pattern)
 			return ret;
 
 		/* Each lane reports CR_DONE, CHANNEL_EQ_DONE and SYMBOL_LOCKED. */
-		val = status[0] & status[1];
-		if (pattern == 1 && (val & 0x11) == 0x11)
+		val = status[0];
+		if (dp->lanes == 4)
+			val &= status[1];
+		if (pattern == 1 && (val & cr) == cr)
 			return 0;
-		if (pattern == 2) {
-			if ((val & 0x11) != 0x11)
+		if (pattern != 1) {
+			if ((val & cr) != cr)
 				return -EAGAIN;
-			if ((val & 0x77) == 0x77 && (status[2] & BIT(0)))
+			if ((val & eq) == eq && (status[2] & BIT(0)))
 				return 0;
 		}
 
@@ -151,13 +156,13 @@ static int dp_train_phase(struct qcom_dp *dp, int pattern)
 	return -ETIMEDOUT;
 }
 
-static int dp_train(struct qcom_dp *dp)
+int qcom_dp_train(struct qcom_dp *dp)
 {
-	u8 link[] = { DPCD_LINK_BW_SET_162GBPS, DP_LANES };
+	u8 link[] = { dp->bandwidth, dp->lanes };
 	u8 encoding[] = { 0, 1 }; /* SSC disabled, ANSI 8b/10b */
-	u32 cfg = SYNC_CLOCK | STATIC_MVID | PROGRESSIVE | LANE_COUNT(DP_LANES) |
+	u32 cfg = SYNC_CLOCK | STATIC_MVID | PROGRESSIVE | LANE_COUNT(dp->lanes) |
 		  BPC_8 | LSCLK_DIV_4;
-	u8 off = 0;
+	u8 off = 0, eq = 2;
 	int ret, err, i;
 
 	if (dp->caps[DPCD_MAX_LANE_COUNT] & DPCD_ENHANCED_FRAME_SUPPORT_MASK) {
@@ -179,12 +184,19 @@ static int dp_train(struct qcom_dp *dp)
 	if (ret)
 		return ret;
 
+	if (dp->caps[DPCD_REV] >= 0x14 &&
+	    (dp->caps[DPCD_MAX_DOWNSPREAD] & DPCD_TPS4_SUPPORT_MASK))
+		eq = 4;
+	else if (dp->caps[DPCD_REV] >= 0x12 &&
+		 (dp->caps[DPCD_MAX_LANE_COUNT] & DPCD_TPS3_SUPPORT_MASK))
+		eq = 3;
+
 	/* If equalization loses clock recovery, restart once from TPS1. */
 	for (i = 0; i < 2; i++) {
 		ret = dp_train_phase(dp, 1);
 		if (ret)
 			break;
-		ret = dp_train_phase(dp, 2);
+		ret = dp_train_phase(dp, eq);
 		if (ret != -EAGAIN)
 			break;
 	}
@@ -223,7 +235,7 @@ static int dp_transfer_unit(struct qcom_dp *dp, u32 pixel_hz)
 	u32 mod = 0;
 	int ret;
 
-	ret = qcom_dp_calc_tu(pixel_hz, DP_LANES, DP_LINK_HZ / DP_BW_UNIT_HZ, &tu);
+	ret = qcom_dp_calc_tu(pixel_hz, dp->lanes, dp->bandwidth, &tu);
 	if (ret)
 		return ret;
 
@@ -243,15 +255,11 @@ int qcom_dp_start(struct qcom_dp *dp, const struct display_timing *timing)
 	int ret;
 	u32 val;
 
-	ret = dp_train(dp);
-	if (ret)
-		return ret;
-
 	setbits_le32(dp->link + MAINLINK_CTRL, FLUSH_SDE_PERIPH);
 	dp_timing(dp, timing);
 	/* The pixel and symbol clocks share a PLL. kHz gives an exact M/N. */
 	writel(pixel / 1000, dp->link + SOFTWARE_MVID);
-	writel(DP_LINK_HZ / 1000, dp->link + SOFTWARE_NVID);
+	writel(dp->bandwidth * (DP_BW_UNIT_HZ / 1000), dp->link + SOFTWARE_NVID);
 
 	ret = dp_transfer_unit(dp, pixel);
 	if (ret)
@@ -276,9 +284,8 @@ void qcom_dp_stop(struct qcom_dp *dp)
 		writel(PUSH_IDLE, dp->link + STATE_CTRL);
 		readl_poll_timeout(dp->link + MAINLINK_READY, val, val & IDLE_PATTERNS_SENT,
 				   50000);
+		writel(OVERRIDE_ACK, dp->p0 + P0_DSC_DTO);
 	}
-	/* The DPU timing engine is off, so it is safe to block pixels again. */
-	writel(OVERRIDE_ACK, dp->p0 + P0_DSC_DTO);
 	writel(0, dp->link + STATE_CTRL);
 	writel(0, dp->link + MAINLINK_CTRL);
 }

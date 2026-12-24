@@ -287,7 +287,11 @@ usable progressive EDID mode up to 60 Hz, including detailed timings
 with reduced blanking. If no usable mode is advertised or EDID cannot
 be read, it uses 640x480 at 60 Hz.
 
-The DP link uses four lanes at 1.62 Gbit/s per lane.
+The DP transmitter trains at the highest rate shared with the bridge,
+up to HBR3 on four lanes. If training fails, it retries at lower rates
+before selecting a mode that fits the trained link. U-Boot adjusts
+the display core clock and memory bandwidth for the chosen timing.
+Run ``bdinfo`` to check the framebuffer dimensions.
 
 To verify the console, check that ``coninfo`` lists ``vidconsole`` as an
 output and run ``echo Q8B`` at the U-Boot prompt. The startup banner
