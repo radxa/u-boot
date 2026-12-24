@@ -17,6 +17,24 @@
 
 #include "dispcc.h"
 
+#define PLL_MODE			0x00
+#define PLL_OUTCTRL			BIT(0)
+#define PLL_RESET_N			BIT(2)
+#define PLL_UPDATE_BYPASS		BIT(23)
+#define PLL_LOCK_DET			BIT(31)
+#define PLL_L_VAL			0x04
+#define PLL_CAL_L_VAL			0x08
+#define PLL_USER_CTL			0x0c
+#define PLL_OUT_MASK			GENMASK(2, 0)
+#define PLL_USER_CTL_HI			0x10
+#define PLL_CONFIG_CTL			0x18
+#define PLL_CONFIG_CTL_HI		0x1c
+#define PLL_CONFIG_CTL_HI1		0x20
+#define PLL_TEST_CTL_HI1		0x2c
+#define PLL_OPMODE			0x38
+#define PLL_RUN				BIT(0)
+#define PLL_ALPHA_VAL			0x40
+
 #define CMD_UPDATE			BIT(0)
 #define CMD_ROOT_EN			BIT(1)
 #define CMD_ROOT_OFF			BIT(31)
@@ -33,11 +51,47 @@
 #define GDSC_EN_FEW_WAIT		GENMASK(19, 16)
 #define GDSC_EN_REST_WAIT		GENMASK(23, 20)
 
-int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n)
+int dispcc_enable_pll(phys_addr_t pll, const struct dispcc_pll *cfg)
+{
+	u32 val;
+	int ret;
+
+	/* Never stop a running PLL with potentially active consumers. */
+	if ((readl(pll + PLL_OPMODE) & PLL_RUN) && (readl(pll + PLL_MODE) & PLL_OUTCTRL)) {
+		if (readl(pll + PLL_L_VAL) != cfg->l || readl(pll + PLL_ALPHA_VAL) != cfg->alpha)
+			return -EBUSY;
+	} else {
+		writel(cfg->l, pll + PLL_L_VAL);
+		writel(0x44, pll + PLL_CAL_L_VAL);
+		writel(cfg->alpha, pll + PLL_ALPHA_VAL);
+		writel(0x20485699, pll + PLL_CONFIG_CTL);
+		writel(0x00002261, pll + PLL_CONFIG_CTL_HI);
+		writel(cfg->config_hi1, pll + PLL_CONFIG_CTL_HI1);
+		writel(cfg->user, pll + PLL_USER_CTL);
+		writel(0x805, pll + PLL_USER_CTL_HI);
+		if (cfg->test_hi1)
+			writel(cfg->test_hi1, pll + PLL_TEST_CTL_HI1);
+		clrsetbits_le32(pll + PLL_MODE, PLL_OUTCTRL, PLL_UPDATE_BYPASS);
+		writel(0, pll + PLL_OPMODE);
+		setbits_le32(pll + PLL_MODE, PLL_RESET_N);
+		writel(PLL_RUN, pll + PLL_OPMODE);
+	}
+
+	ret = readl_poll_timeout(pll + PLL_MODE, val, val & PLL_LOCK_DET, 1000);
+	if (ret)
+		return ret;
+
+	setbits_le32(pll + PLL_USER_CTL, PLL_OUT_MASK);
+	setbits_le32(pll + PLL_MODE, PLL_OUTCTRL);
+
+	return 0;
+}
+
+static int dispcc_update_rcg(phys_addr_t cmd, u32 src, u32 div2, u32 m, u32 n)
 {
 	u32 cfg, val;
 
-	cfg = FIELD_PREP(CFG_SRC_SEL, src) | FIELD_PREP(CFG_SRC_DIV, 2 * div - 1);
+	cfg = FIELD_PREP(CFG_SRC_SEL, src) | FIELD_PREP(CFG_SRC_DIV, div2 - 1);
 	if (n) {
 		/* Dual-edge mode stores ~(N - M) and the complement of 2D. */
 		writel(m, cmd + RCG_M_REG);
@@ -51,6 +105,11 @@ int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n)
 	setbits_le32(cmd, CMD_UPDATE);
 
 	return readl_poll_timeout(cmd, val, !(val & CMD_UPDATE), 1000);
+}
+
+int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n)
+{
+	return dispcc_update_rcg(cmd, src, 2 * div, m, n);
 }
 
 ulong dispcc_set_dp_rate(struct clk *clk, ulong rate, const struct dispcc_dp_clk *cfg)
@@ -87,7 +146,7 @@ ulong dispcc_set_dp_rate(struct clk *clk, ulong rate, const struct dispcc_dp_clk
 }
 
 /* Keep shared roots running across the switch regardless of branch votes. */
-int dispcc_set_shared_rcg(phys_addr_t cmd, u32 src, u32 div)
+static int dispcc_update_shared_rcg(phys_addr_t cmd, u32 src, u32 div2)
 {
 	bool forced = readl(cmd) & CMD_ROOT_EN;
 	u32 val;
@@ -96,11 +155,44 @@ int dispcc_set_shared_rcg(phys_addr_t cmd, u32 src, u32 div)
 	setbits_le32(cmd, CMD_ROOT_EN);
 	ret = readl_poll_timeout(cmd, val, !(val & CMD_ROOT_OFF), 500);
 	if (!ret)
-		ret = dispcc_set_rcg(cmd, src, div, 0, 0);
+		ret = dispcc_update_rcg(cmd, src, div2, 0, 0);
 	if (!forced)
 		clrbits_le32(cmd, CMD_ROOT_EN);
 
 	return ret;
+}
+
+int dispcc_set_shared_rcg(phys_addr_t cmd, u32 src, u32 div)
+{
+	return dispcc_update_shared_rcg(cmd, src, 2 * div);
+}
+
+/* MDSS holds the shared MDP root at 200 MHz before DPU modesetting. */
+ulong dispcc_set_mdp_rate(struct clk *clk, ulong rate, u32 cmd,
+			  const struct dispcc_mdp_rate *rates, size_t count,
+			  const struct dispcc_pll *pll0)
+{
+	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
+	int ret;
+
+	while (count && rates->rate != rate) {
+		rates++;
+		count--;
+	}
+	if (!count)
+		return -EINVAL;
+
+	if (rates->src == SRC_PLL0_MAIN) {
+		ret = dispcc_enable_pll(priv->base, pll0);
+		if (ret)
+			return ret;
+	}
+
+	ret = dispcc_update_shared_rcg(priv->base + cmd, rates->src, rates->div2);
+	if (ret)
+		return ret;
+
+	return rate;
 }
 
 void dispcc_init_gdsc(void __iomem *gdsc)

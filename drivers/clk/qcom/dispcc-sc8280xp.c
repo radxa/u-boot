@@ -19,24 +19,6 @@
 #include "dispcc.h"
 
 #define PLL1_BASE			0x1000
-#define PLL_MODE			0x00
-#define PLL_OUTCTRL			BIT(0)
-#define PLL_RESET_N			BIT(2)
-#define PLL_UPDATE_BYPASS		BIT(23)
-#define PLL_LOCK_DET			BIT(31)
-#define PLL_L_VAL			0x04
-#define PLL_CAL_L_VAL			0x08
-#define PLL_USER_CTL			0x0c
-#define PLL_OUT_MASK			GENMASK(2, 0)
-#define PLL_USER_CTL_HI			0x10
-#define PLL_CONFIG_CTL			0x18
-#define PLL_CONFIG_CTL_HI		0x1c
-#define PLL_CONFIG_CTL_HI1		0x20
-#define PLL_TEST_CTL_HI1		0x2c
-#define PLL_OPMODE			0x38
-#define PLL_RUN				BIT(0)
-#define PLL_ALPHA_VAL			0x40
-
 #define MDSS_MDP_CMD_RCGR		0x20f4
 #define MDSS_VSYNC_CMD_RCGR		0x2124
 #define MDSS_DPTX2_PIXEL0_CMD_RCGR	0x2208
@@ -50,7 +32,6 @@
 #define DISP_CC_XO_CBCR			0x605c
 
 #define XO_RATE				19200000
-#define MDP_RATE			200000000
 
 /* Indices in the clocks property of the display clock controller. */
 enum {
@@ -76,42 +57,26 @@ struct dispcc_priv {
 	unsigned int users[ARRAY_SIZE(dispcc_clks)];
 };
 
-static int dispcc_enable_pll1(phys_addr_t base)
-{
-	phys_addr_t pll = base + PLL1_BASE;
-	u32 val;
-	int ret;
+static const struct dispcc_pll pll0 = {
+	.l = 0x4e, .alpha = 0x2000, /* 1500 MHz */
+	.config_hi1 = 0x2a9a699c,
+	.test_hi1 = 0x01800000,
+};
 
-	/* Never stop a running PLL with potentially active consumers. */
-	if ((readl(pll + PLL_OPMODE) & PLL_RUN) && (readl(pll + PLL_MODE) & PLL_OUTCTRL)) {
-		if (readl(pll + PLL_L_VAL) != 0x1f || readl(pll + PLL_ALPHA_VAL) != 0x4000)
-			return -EBUSY;
-	} else {
-		/* Lucid 5LPE PLL1: 19.2 MHz x (31 + 0x4000 / 65536) = 600 MHz. */
-		writel(0x1f, pll + PLL_L_VAL);
-		writel(0x44, pll + PLL_CAL_L_VAL);
-		writel(0x4000, pll + PLL_ALPHA_VAL);
-		writel(0x20485699, pll + PLL_CONFIG_CTL);
-		writel(0x00002261, pll + PLL_CONFIG_CTL_HI);
-		writel(0x2a9a699c, pll + PLL_CONFIG_CTL_HI1);
-		writel(0x100, pll + PLL_USER_CTL);
-		writel(0x805, pll + PLL_USER_CTL_HI);
-		writel(0x01800000, pll + PLL_TEST_CTL_HI1);
-		clrsetbits_le32(pll + PLL_MODE, PLL_OUTCTRL, PLL_UPDATE_BYPASS);
-		writel(0, pll + PLL_OPMODE);
-		setbits_le32(pll + PLL_MODE, PLL_RESET_N);
-		writel(PLL_RUN, pll + PLL_OPMODE);
-	}
+static const struct dispcc_pll pll1 = {
+	.l = 0x1f, .alpha = 0x4000, /* 600 MHz */
+	.config_hi1 = 0x2a9a699c,
+	.test_hi1 = 0x01800000,
+	.user = 0x100,
+};
 
-	ret = readl_poll_timeout(pll + PLL_MODE, val, val & PLL_LOCK_DET, 1000);
-	if (ret)
-		return ret;
-
-	setbits_le32(pll + PLL_USER_CTL, PLL_OUT_MASK);
-	setbits_le32(pll + PLL_MODE, PLL_OUTCTRL);
-
-	return 0;
-}
+static const struct dispcc_mdp_rate mdp_rates[] = {
+	{ 200000000, SRC_PLL1_MAIN, 6 },
+	{ 300000000, SRC_PLL1_MAIN, 4 },
+	{ 375000000, SRC_PLL0_MAIN, 8 },
+	{ 500000000, SRC_PLL0_MAIN, 6 },
+	{ 600000000, SRC_PLL1_MAIN, 2 },
+};
 
 static const struct dispcc_dp_clk dp2_link = {
 	.cmd = MDSS_DPTX2_LINK_CMD_RCGR,
@@ -135,7 +100,8 @@ static ulong dispcc_set_rate(struct clk *clk, ulong rate)
 		return rate == XO_RATE ? rate : -EINVAL;
 	case DISP_CC_MDSS_MDP_CLK:
 	case DISP_CC_MDSS_MDP_LUT_CLK:
-		return rate == MDP_RATE ? rate : -EINVAL;
+		return dispcc_set_mdp_rate(clk, rate, MDSS_MDP_CMD_RCGR, mdp_rates,
+					   ARRAY_SIZE(mdp_rates), &pll0);
 	case DISP_CC_MDSS_DPTX2_LINK_CLK:
 		return dispcc_set_dp_rate(clk, rate, &dp2_link);
 	case DISP_CC_MDSS_DPTX2_PIXEL0_CLK:
@@ -160,7 +126,7 @@ static int sc8280xp_configure_root(phys_addr_t base, ulong id, const unsigned in
 	case DISP_CC_MDSS_MDP_LUT_CLK:
 		if (users[DISP_CC_MDSS_MDP_CLK] || users[DISP_CC_MDSS_MDP_LUT_CLK])
 			return 0;
-		ret = dispcc_enable_pll1(base);
+		ret = dispcc_enable_pll(base + PLL1_BASE, &pll1);
 		if (ret)
 			return ret;
 		return dispcc_set_shared_rcg(base + MDSS_MDP_CMD_RCGR, SRC_PLL1_MAIN, 3);

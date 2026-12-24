@@ -15,6 +15,27 @@
 #define SRC_XO		0
 #define MND_MASK	GENMASK(15, 0)
 
+#define SRC_PLL0_MAIN	1
+
+struct dispcc_pll {
+	u32 l;
+	u32 alpha;
+	u32 config_hi1;
+	u32 test_hi1;
+	u32 user;
+};
+
+struct dispcc_mdp_rate {
+	u32 rate;
+	u8 src;
+	u8 div2; /* Twice the divisor, including half steps. */
+};
+
+int dispcc_enable_pll(phys_addr_t pll, const struct dispcc_pll *cfg);
+ulong dispcc_set_mdp_rate(struct clk *clk, ulong rate, u32 cmd,
+			  const struct dispcc_mdp_rate *rates, size_t count,
+			  const struct dispcc_pll *pll0);
+
 struct dispcc_dp_clk {
 	u16 cmd;
 	u8 src;

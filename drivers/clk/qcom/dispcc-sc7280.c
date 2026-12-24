@@ -11,7 +11,6 @@
 #include "dispcc.h"
 
 #define XO_RATE			19200000
-#define MDP_RATE		200000000
 
 #define MDSS_GDSCR		0x1004
 #define MDSS_PCLK0_CMD_RCGR	0x1078
@@ -45,6 +44,20 @@ struct sc7280_dispcc {
 	unsigned int users[ARRAY_SIZE(sc7280_gates)];
 };
 
+static const struct dispcc_pll pll0 = {
+	.l = 0x4f, .alpha = 0x2aaa, /* 1520 MHz */
+	.config_hi1 = 0x329a299c,
+	.user = 1,
+};
+
+static const struct dispcc_mdp_rate mdp_rates[] = {
+	{ 200000000, SRC_GPLL0, 6 },
+	{ 300000000, SRC_GPLL0, 4 },
+	{ 380000000, SRC_PLL0_MAIN, 8 },
+	{ 506666667, SRC_PLL0_MAIN, 6 },
+	{ 608000000, SRC_PLL0_MAIN, 5 },
+};
+
 /* DISPCC inputs 4 and 5 are the DP link and divided VCO clocks. */
 static const struct dispcc_dp_clk dp_link = {
 	.cmd = 0x110c,
@@ -70,7 +83,8 @@ static ulong sc7280_dispcc_set_rate(struct clk *clk, ulong rate)
 		return rate == XO_RATE ? rate : -EINVAL;
 	case DISP_CC_MDSS_MDP_CLK:
 	case DISP_CC_MDSS_MDP_LUT_CLK:
-		return rate == MDP_RATE ? rate : -EINVAL;
+		return dispcc_set_mdp_rate(clk, rate, MDSS_MDP_CMD_RCGR, mdp_rates,
+					   ARRAY_SIZE(mdp_rates), &pll0);
 	case DISP_CC_MDSS_DP_LINK_CLK:
 		return dispcc_set_dp_rate(clk, rate, &dp_link);
 	case DISP_CC_MDSS_DP_PIXEL_CLK:
