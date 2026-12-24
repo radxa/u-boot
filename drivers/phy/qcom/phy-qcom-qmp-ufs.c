@@ -17,6 +17,7 @@
 #include <generic-phy.h>
 #include <malloc.h>
 #include <reset.h>
+#include <power/regulator.h>
 
 #include <asm/io.h>
 #include <linux/bitops.h>
@@ -971,6 +972,7 @@ struct qmp_ufs_priv {
 	void __iomem *tx2;
 	void __iomem *rx2;
 
+	struct udevice **vregs;
 	struct clk *clks;
 	unsigned int clk_count;
 
@@ -1459,6 +1461,13 @@ static int qmp_ufs_do_reset(struct qmp_ufs_priv *qmp)
 	return 0;
 }
 
+static void qmp_ufs_disable_vregs(struct qmp_ufs_priv *qmp, int count)
+{
+	while (qmp->vregs && count--)
+		if (qmp->vregs[count])
+			regulator_disable(qmp->vregs[count]);
+}
+
 static int qmp_ufs_power_on(struct phy *phy)
 {
 	struct qmp_ufs_priv *qmp = dev_get_priv(phy->dev);
@@ -1466,7 +1475,17 @@ static int qmp_ufs_power_on(struct phy *phy)
 	void __iomem *pcs = qmp->pcs;
 	void __iomem *status;
 	unsigned int val;
-	int ret;
+	int i, ret;
+
+	for (i = 0; qmp->vregs && i < cfg->num_vregs; i++) {
+		if (!qmp->vregs[i])
+			continue;
+		ret = regulator_enable(qmp->vregs[i]);
+		if (ret) {
+			qmp_ufs_disable_vregs(qmp, i);
+			return ret;
+		}
+	}
 
 	/* Power down PHY */
 	qphy_setbits(pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL], SW_PWRDN);
@@ -1477,7 +1496,7 @@ static int qmp_ufs_power_on(struct phy *phy)
 		ret = qmp_ufs_do_reset(qmp);
 		if (ret) {
 			dev_err(phy->dev, "qmp reset failed\n");
-			return ret;
+			goto disable_vregs;
 		}
 	}
 
@@ -1492,10 +1511,14 @@ static int qmp_ufs_power_on(struct phy *phy)
 	ret = readl_poll_timeout(status, val, (val & PCS_READY), PHY_INIT_COMPLETE_TIMEOUT);
 	if (ret) {
 		dev_err(phy->dev, "phy initialization timed-out\n");
-		return ret;
+		goto disable_vregs;
 	}
 
 	return 0;
+
+disable_vregs:
+	qmp_ufs_disable_vregs(qmp, cfg->num_vregs);
+	return ret;
 }
 
 static int qmp_ufs_power_off(struct phy *phy)
@@ -1515,13 +1538,33 @@ static int qmp_ufs_power_off(struct phy *phy)
 			SW_PWRDN);
 
 	clk_release_all(qmp->clks, qmp->clk_count);
+	qmp_ufs_disable_vregs(qmp, cfg->num_vregs);
 
 	return 0;
 }
 
 static int qmp_ufs_vreg_init(struct udevice *dev, struct qmp_ufs_priv *qmp)
 {
-	/* TOFIX: Add regulator support, but they should be voted at boot time already */
+	const struct qmp_ufs_cfg *cfg = qmp->cfg;
+	char supply[32];
+	int i, ret;
+
+	if (!CONFIG_IS_ENABLED(DM_REGULATOR))
+		return 0;
+
+	qmp->vregs = devm_kcalloc(dev, cfg->num_vregs, sizeof(*qmp->vregs), GFP_KERNEL);
+	if (!qmp->vregs)
+		return -ENOMEM;
+
+	for (i = 0; i < cfg->num_vregs; i++) {
+		snprintf(supply, sizeof(supply), "%s-supply", cfg->vreg_list[i]);
+		if (!dev_read_bool(dev, supply))
+			continue;
+
+		ret = device_get_supply_regulator(dev, supply, &qmp->vregs[i]);
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }
