@@ -1154,6 +1154,9 @@ dtb-$(CONFIG_TARGET_CORSTONE1000) += corstone1000-mps3.dtb \
 
 dtb-$(CONFIG_TARGET_COREPRIMEVELTE) += pxa1908-samsung-coreprimevelte.dtb
 
+qcs6490-radxa-dragon-q6a-10fhd-dtbs := qcs6490-radxa-dragon-q6a.dtb \
+	qcs6490-radxa-dragon-q6a-radxa-display-10fhd.dtbo
+
 include $(srctree)/scripts/Makefile.dts
 
 # Add any required device tree compiler flags here

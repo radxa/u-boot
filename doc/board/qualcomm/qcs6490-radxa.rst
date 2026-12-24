@@ -37,3 +37,17 @@ date registers of the onboard M41T11::
     => i2c bus
     => i2c dev 10
     => i2c md 68 0 7
+
+Radxa Display 10FHD
+-------------------
+
+For the AD003 panel, apply the display fragment after the TF-A fragment.
+The build uses ``fdtoverlay`` to merge the bundled 10FHD overlay into the
+U-Boot control device tree::
+
+    make O=out-dsi qcom_defconfig qcom_qcs6490_radxa_tfa.config \
+        qcom_qcs6490_radxa_10fhd.config
+    make O=out-dsi -j$(nproc) u-boot.bin
+
+Use ``out-dsi/u-boot.bin`` as BL33. The panel runs at 1200 x 1920 with
+four DSI lanes in RGB888 burst mode. The serial console remains active.
