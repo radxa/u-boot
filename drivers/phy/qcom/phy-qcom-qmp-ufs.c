@@ -1010,6 +1010,10 @@ static inline void qphy_clrbits(void __iomem *base, u32 offset, u32 val)
 }
 
 /* list of clocks required by phy */
+static const char * const sc7280_ufs_phy_clk_l[] = {
+	"ref", "ref_aux", "qref",
+};
+
 static const char * const sdm845_ufs_phy_clk_l[] = {
 	"ref", "ref_aux",
 };
@@ -1286,8 +1290,8 @@ static const struct qmp_ufs_cfg sc7280_ufsphy_cfg = {
 		.pcs		= sm8150_ufsphy_hs_g4_pcs,
 		.pcs_num	= ARRAY_SIZE(sm8150_ufsphy_hs_g4_pcs),
 	},
-	.clk_list		= sdm845_ufs_phy_clk_l,
-	.num_clks		= ARRAY_SIZE(sdm845_ufs_phy_clk_l),
+	.clk_list		= sc7280_ufs_phy_clk_l,
+	.num_clks		= ARRAY_SIZE(sc7280_ufs_phy_clk_l),
 	.vreg_list		= qmp_ufs_vreg_l,
 	.num_vregs		= ARRAY_SIZE(qmp_ufs_vreg_l),
 	.regs			= ufsphy_v4_regs_layout,
