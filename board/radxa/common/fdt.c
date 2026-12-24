@@ -2,15 +2,20 @@
 /*
  * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
  *
- * SC8280XP OS device tree fixups for Linux running without QHEE.
+ * OS device tree fixups for Radxa Snapdragon boards.
  */
 
 #include <efi_loader.h>
 #include <event.h>
 #include <fdt_support.h>
 #include <log.h>
+#include <asm/arch/radxa.h>
+#include <asm/global_data.h>
 #include <asm/system.h>
+#include <dm/device.h>
 #include <linux/sizes.h>
+
+DECLARE_GLOBAL_DATA_PTR;
 
 /* Each PCIe root complex contributes the upper bits of the stream ID. */
 static const struct {
@@ -108,12 +113,31 @@ static int fixup_el2(void *fdt)
 	return fdt_status_disabled(fdt, node);
 }
 
+static bool needs_el2_fixup(const void *fdt)
+{
+	return current_el() == 2 && of_machine_is_compatible("qcom,sc8280xp") &&
+	       !fdt_node_check_compatible(fdt, 0, "qcom,sc8280xp");
+}
+
 int ft_board_setup(void *fdt, struct bd_info *bd)
 {
-	if (current_el() != 2 || fdt_node_check_compatible(fdt, 0, "qcom,sc8280xp"))
+	int node, present, ret;
+
+	if (needs_el2_fixup(fdt)) {
+		ret = fixup_el2(fdt);
+		if (ret)
+			return ret;
+	}
+
+	present = radxa_ufs_present(fdt);
+	if (present < 0)
 		return 0;
 
-	return fixup_el2(fdt);
+	node = fdt_path_offset(fdt, RADXA_UFS_HOST_PATH);
+	if (node < 0)
+		return node == -FDT_ERR_NOTFOUND ? 0 : node;
+
+	return present ? fdt_status_okay(fdt, node) : fdt_status_disabled(fdt, node);
 }
 
 /*
@@ -142,7 +166,7 @@ static void EFIAPI fdt_changed(struct efi_event *event, void *context)
 
 	if (!fdt || fdt_check_header(fdt) || fdt_totalsize(fdt) > SZ_2M ||
 	    fdt_check_full(fdt, fdt_totalsize(fdt)) ||
-	    fdt_node_check_compatible(fdt, 0, "qcom,sc8280xp"))
+	    (!needs_el2_fixup(fdt) && radxa_ufs_present(fdt) < 0))
 		goto out;
 
 	size = min_t(u32, fdt_totalsize(fdt) + CONFIG_SYS_FDT_PAD, SZ_2M);
@@ -154,11 +178,11 @@ static void EFIAPI fdt_changed(struct efi_event *event, void *context)
 
 	ret = fdt_open_into(fdt, copy, size);
 	if (!ret)
-		ret = fixup_el2(copy);
+		ret = ft_board_setup(copy, gd->bd);
 	if (!ret)
 		ret = fdt_pack(copy);
 	if (ret) {
-		log_err("EL2 device tree fixup failed: %s\n", fdt_strerror(ret));
+		log_err("OS device tree fixup failed: %s\n", fdt_strerror(ret));
 		goto free;
 	}
 
@@ -174,7 +198,7 @@ static void EFIAPI fdt_changed(struct efi_event *event, void *context)
 		goto out;
 
 	installed = NULL;
-	log_err("Cannot install EL2 device tree: %lx\n", status);
+	log_err("Cannot install OS device tree: %lx\n", status);
 free:
 	efi_free_pool(copy);
 out:
@@ -186,7 +210,7 @@ static int register_fdt_fixup(void)
 	struct efi_event *event;
 	efi_status_t status;
 
-	if (!IS_ENABLED(CONFIG_EFI_LOADER) || current_el() != 2)
+	if (!IS_ENABLED(CONFIG_EFI_LOADER))
 		return 0;
 
 	status = efi_create_event(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, fdt_changed,

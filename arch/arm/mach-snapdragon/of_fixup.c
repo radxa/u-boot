@@ -18,6 +18,7 @@
 
 #define pr_fmt(fmt) "of_fixup: " fmt
 
+#include <asm/arch/radxa.h>
 #include <asm/io.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include <dm/of_access.h>
@@ -345,37 +346,58 @@ static void add_optee_node(struct device_node *root)
 #define TLMM_GPIO_CFG(n)		(RADXA_TLMM_BASE + (n) * 0x1000)
 #define TLMM_GPIO_IN_OUT(n)		(TLMM_GPIO_CFG(n) + 0x4)
 #define TLMM_GPIO_CFG_PULL_UP		3
-#define RADXA_Q6A_UFS_DET_GPIO		7
-#define RADXA_Q8B_UFS_DET_GPIO		10
 
-static const char * const radxa_ufs_nodes[] = {
-	"/soc@0/ufshc@1d84000",
-	"/soc@0/phy@1d87000",
+static const struct {
+	const char *compatible;
+	unsigned int gpio;
+} radxa_ufs_slots[] = {
+	{ "radxa,dragon-q6a", 7 },
+	{ "radxa,dragon-q8b", 10 },
 };
+
+static const char *ufs_board;
+static bool ufs_present;
+
+int radxa_ufs_present(const void *fdt)
+{
+	if (!ufs_board || fdt_node_check_compatible(fdt, 0, ufs_board))
+		return -ENODEV;
+
+	return ufs_present;
+}
 
 static void fixup_radxa_ufs(struct device_node *root)
 {
+	static const char *const nodes[] = {
+		RADXA_UFS_HOST_PATH,
+		"/soc@0/phy@1d87000",
+	};
 	struct device_node *np;
-	int gpio, i, ret;
+	unsigned int gpio, i;
+	int ret;
 
-	if (of_device_is_compatible(root, "radxa,dragon-q6a", NULL, NULL))
-		gpio = RADXA_Q6A_UFS_DET_GPIO;
-	else if (of_device_is_compatible(root, "radxa,dragon-q8b", NULL, NULL))
-		gpio = RADXA_Q8B_UFS_DET_GPIO;
-	else
+	for (i = 0; i < ARRAY_SIZE(radxa_ufs_slots); i++) {
+		if (of_device_is_compatible(root, radxa_ufs_slots[i].compatible, NULL, NULL))
+			break;
+	}
+	if (i == ARRAY_SIZE(radxa_ufs_slots))
 		return;
+
+	ufs_board = radxa_ufs_slots[i].compatible;
+	gpio = radxa_ufs_slots[i].gpio;
 
 	/* GPIO function, input, 2mA, pull-up */
 	writel(TLMM_GPIO_CFG_PULL_UP, TLMM_GPIO_CFG(gpio));
 	udelay(100);
-	if (!(readl(TLMM_GPIO_IN_OUT(gpio)) & BIT(0))) {
+	ufs_present = !(readl(TLMM_GPIO_IN_OUT(gpio)) & BIT(0));
+	if (ufs_present) {
 		debug("UFS module present\n");
 		return;
 	}
 
 	debug("No UFS module, disabling UFS\n");
-	for (i = 0; i < ARRAY_SIZE(radxa_ufs_nodes); i++) {
-		np = of_find_node_by_path(radxa_ufs_nodes[i]);
+	for (i = 0; i < ARRAY_SIZE(nodes); i++) {
+		np = of_find_node_by_path(nodes[i]);
 		if (!np)
 			continue;
 		ret = of_write_prop(np, "status", strlen("disabled") + 1, "disabled");

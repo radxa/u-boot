@@ -654,6 +654,7 @@ S:	Maintained
 T:	git https://git.u-boot-project.org/u-boot/custodians/u-boot-snapdragon.git
 F:	arch/arm/dts/qcs6490-radxa-*
 F:	arch/arm/dts/sc8280xp-radxa-*
+F:	board/radxa/common/
 F:	board/radxa/sc8280xp/
 F:	configs/qcm6490_defconfig
 F:	drivers/gpio/msm_gpio.c
