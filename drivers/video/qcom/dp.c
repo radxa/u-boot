@@ -12,7 +12,6 @@
 #include <linux/io.h>
 #include "../logicore_dp_dpcd.h"
 #include "dp.h"
-#include "mdss.h"
 
 #define DP_SW_RESET		0x010
 #define DP_PHY_CTRL		0x014
@@ -149,13 +148,21 @@ disable_iface:
 
 static int dp_read_timing(struct udevice *dev, struct display_timing *timing)
 {
+	struct display_plat *display = dev_get_uclass_plat(dev);
+	struct qcom_video_limits limits;
 	u8 edid[EDID_EXT_SIZE];
 	int size;
+
+	if (!display->src_dev)
+		return -ENODEV;
 
 	size = display_read_edid(dev, edid, sizeof(edid));
 	if (size == -ENOTCONN)
 		return size;
-	qcom_dp_choose_mode(edid, size, timing);
+
+	qcom_mdss_get_limits(display->src_dev, &limits);
+	limits.max_pixel_hz = DP_LINK_HZ * DP_LANES / 3;
+	qcom_dp_choose_mode(edid, size, &limits, timing);
 
 	return 0;
 }

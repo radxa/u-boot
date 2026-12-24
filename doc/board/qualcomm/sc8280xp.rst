@@ -282,9 +282,11 @@ the HDMI connector. Connect the display before boot. The serial console
 remains available, including when the bridge does not report a sink.
 
 The MDSS0 driver uses one XRGB8888 plane and sends RGB at eight bits per
-component over DP2 to the onboard CH7218A bridge. It chooses 1920x1080
-or 1280x720 at 60 Hz from EDID, preferring the larger mode. If neither
-mode is advertised or EDID cannot be read, it uses 640x480 at 60 Hz.
+component over DP2 to the onboard CH7218A bridge. It selects the largest
+usable progressive EDID mode up to 60 Hz, including detailed timings
+with reduced blanking. If no usable mode is advertised or EDID cannot
+be read, it uses 640x480 at 60 Hz.
+
 The DP link uses four lanes at 1.62 Gbit/s per lane.
 
 To verify the console, check that ``coninfo`` lists ``vidconsole`` as an

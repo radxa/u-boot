@@ -30,7 +30,7 @@ config VIDEO_QCOM_DP
 	select PHY_QCOM_DP
 	help
 	  Drive a DisplayPort sink through a four-lane link to an external bridge.
-	  The boot console uses uncompressed 8-bit RGB, up to 1080p60.
+	  The boot console uses uncompressed 8-bit RGB, up to 60 Hz.
 
 config VIDEO_QCOM_DP_MODES
 	def_bool VIDEO_QCOM_DP || (SANDBOX && UT_DM && I2C_EDID)
