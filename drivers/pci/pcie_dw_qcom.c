@@ -3,6 +3,7 @@
 #include <clk.h>
 #include <dm.h>
 #include <generic-phy.h>
+#include <interconnect.h>
 #include <pci.h>
 #include <pci_pwrctrl.h>
 #include <phy-pcie.h>
@@ -25,6 +26,7 @@ struct qcom_pcie;
 
 struct qcom_pcie_ops {
 	int (*config_sid)(struct qcom_pcie *priv);
+	int (*icc_init)(struct qcom_pcie *priv);
 };
 
 #define NUM_SUPPLIES	2
@@ -38,6 +40,8 @@ struct qcom_pcie {
 	struct clk_bulk clks;
 	struct gpio_desc rst_gpio;
 	struct udevice *pwrseq;
+	struct icc_path *icc_mem;
+	struct icc_path *icc_cpu;
 	const struct qcom_pcie_ops *ops;
 	struct udevice *vregs[NUM_SUPPLIES];
 };
@@ -290,6 +294,32 @@ static void qcom_pcie_configure(struct qcom_pcie *priv, u32 num_lanes)
 	dw_pcie_dbi_write_enable(&priv->dw, false);
 }
 
+/* Peak bandwidth per lane in kB/s, indexed by PCIe generation. */
+static const u32 pcie_bw[] = { 0, 250000, 500000, 984500, 1969000, 3938000 };
+
+static int qcom_pcie_icc_init(struct qcom_pcie *priv)
+{
+	struct udevice *dev = priv->dw.dev;
+	int ret;
+
+	priv->icc_mem = of_icc_get(dev, "pcie-mem");
+	if (IS_ERR(priv->icc_mem))
+		return PTR_ERR(priv->icc_mem);
+	if (!priv->icc_mem)
+		return 0;
+
+	priv->icc_cpu = of_icc_get(dev, "cpu-pcie");
+	if (IS_ERR(priv->icc_cpu))
+		return PTR_ERR(priv->icc_cpu);
+
+	/* Request Gen1 x1 until training completes, and keep config access live. */
+	ret = icc_set_bw(priv->icc_mem, 0, pcie_bw[1]);
+	if (ret)
+		return ret;
+
+	return icc_set_bw(priv->icc_cpu, 0, 1);
+}
+
 static int qcom_pcie_start_link(struct udevice *dev)
 {
 	struct pci_controller *hose = dev_get_uclass_priv(dev);
@@ -302,10 +332,18 @@ static int qcom_pcie_start_link(struct udevice *dev)
 	writel(val, priv->parf + PARF_LTSSM);
 
 	if (qcom_pcie_wait_link_up(priv)) {
+		int speed = pcie_dw_get_link_speed(&priv->dw);
+		int width = pcie_dw_get_link_width(&priv->dw);
+		int ret;
+
 		printf("PCIE-%d: Link up (Gen%d-x%d, Bus%d)\n",
-		       dev_seq(dev), pcie_dw_get_link_speed(&priv->dw),
-		       pcie_dw_get_link_width(&priv->dw),
-		       hose->first_busno);
+		       dev_seq(dev), speed, width, hose->first_busno);
+
+		if (priv->icc_mem && speed > 0 && speed < ARRAY_SIZE(pcie_bw)) {
+			ret = icc_set_bw(priv->icc_mem, 0, pcie_bw[speed] * width);
+			if (ret)
+				return ret;
+		}
 	} else {
 		printf("PCIE-%d: Link up timeout\n", dev_seq(dev));
 		/* An empty slot is normal, a powered switch must link up. */
@@ -549,6 +587,8 @@ static int qcom_pcie_remove(struct udevice *dev)
 {
 	struct qcom_pcie *priv = dev_get_priv(dev);
 
+	icc_put(priv->icc_cpu);
+	icc_put(priv->icc_mem);
 	dm_gpio_free(dev, &priv->rst_gpio);
 
 	return 0;
@@ -577,9 +617,20 @@ static int qcom_pcie_probe(struct udevice *dev)
 	if (ret)
 		return ret;
 
+	if (priv->ops && priv->ops->icc_init) {
+		ret = priv->ops->icc_init(priv);
+		if (ret) {
+			dev_err(dev, "failed to request interconnect bandwidth (%d)\n", ret);
+			goto err_remove;
+		}
+	}
+
 	ret = qcom_pcie_init_port(dev);
-	if (ret)
-		qcom_pcie_remove(dev);
+	if (!ret)
+		return 0;
+
+err_remove:
+	qcom_pcie_remove(dev);
 
 	return ret;
 }
@@ -593,9 +644,14 @@ static const struct qcom_pcie_ops ops_1_9_0 = {
 	.config_sid = qcom_pcie_config_sid_1_9_0,
 };
 
+static const struct qcom_pcie_ops sc7280_ops = {
+	.config_sid = qcom_pcie_config_sid_1_9_0,
+	.icc_init = qcom_pcie_icc_init,
+};
+
 static const struct udevice_id qcom_pcie_ids[] = {
 	{ .compatible = "qcom,pcie-sa8540p", .data = (ulong)&ops_1_9_0 },
-	{ .compatible = "qcom,pcie-sc7280", .data = (ulong)&ops_1_9_0 },
+	{ .compatible = "qcom,pcie-sc7280", .data = (ulong)&sc7280_ops },
 	{ .compatible = "qcom,pcie-sc8180x", .data = (ulong)&ops_1_9_0 },
 	{ .compatible = "qcom,pcie-sc8280xp", .data = (ulong)&ops_1_9_0 },
 	{ .compatible = "qcom,pcie-sdm845" },
