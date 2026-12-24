@@ -354,6 +354,9 @@ static int qcom_pcie_init_port(struct udevice *dev)
 	udelay(PERST_DELAY_US);
 
 	for (vreg = 0; vreg < NUM_SUPPLIES; ++vreg) {
+		if (!priv->vregs[vreg])
+			continue;
+
 		ret = regulator_set_enable(priv->vregs[vreg], true);
 		if (ret && ret != -ENOSYS && ret != -EALREADY)
 			dev_warn(dev, "failed to enable regulator %d (%d)\n", vreg, ret);
@@ -508,20 +511,20 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 		ret = gpio_request_by_name_nodev(port, "reset-gpios", 0,
 						 &priv->rst_gpio, flags);
 	if (ret) {
-		dev_err(dev, "failed to find reset-gpios property\n");
+		dev_err(dev, "failed to request PERST# (%d)\n", ret);
 		return ret;
 	}
 
 	ret = reset_get_bulk(dev, &priv->rsts);
 	if (ret) {
 		dev_err(dev, "failed to get resets (%d)\n", ret);
-		return ret;
+		goto err_free_gpio;
 	}
 
 	ret = clk_get_bulk(dev, &priv->clks);
 	if (ret) {
 		dev_err(dev, "failed to get clocks (%d)\n", ret);
-		return ret;
+		goto err_free_gpio;
 	}
 
 	ret = generic_phy_get_by_index(dev, 0, &priv->phy);
@@ -529,7 +532,7 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 		ret = generic_phy_get_by_index_nodev(port, 0, &priv->phy);
 	if (ret) {
 		dev_err(dev, "failed to get pcie phy (%d)\n", ret);
-		return ret;
+		goto err_free_gpio;
 	}
 
 	for (vreg = 0; vreg < NUM_SUPPLIES; ++vreg) {
@@ -537,6 +540,21 @@ static int qcom_pcie_parse_dt(struct udevice *dev)
 		if (ret && ret != -ENOENT)
 			dev_warn(dev, "failed to get regulator %d (%d)\n", vreg, ret);
 	}
+
+	return 0;
+
+err_free_gpio:
+	dm_gpio_free(dev, &priv->rst_gpio);
+
+	return ret;
+}
+
+/* Also called when the PCI uclass fails to enumerate a live link. */
+static int qcom_pcie_remove(struct udevice *dev)
+{
+	struct qcom_pcie *priv = dev_get_priv(dev);
+
+	dm_gpio_free(dev, &priv->rst_gpio);
 
 	return 0;
 }
@@ -565,7 +583,7 @@ static int qcom_pcie_probe(struct udevice *dev)
 
 	ret = qcom_pcie_init_port(dev);
 	if (ret)
-		dm_gpio_free(dev, &priv->rst_gpio);
+		qcom_pcie_remove(dev);
 
 	return ret;
 }
@@ -602,5 +620,6 @@ U_BOOT_DRIVER(qcom_dw_pcie) = {
 	.of_match		= qcom_pcie_ids,
 	.ops			= &qcom_pcie_ops,
 	.probe			= qcom_pcie_probe,
+	.remove			= qcom_pcie_remove,
 	.priv_auto		= sizeof(struct qcom_pcie),
 };
