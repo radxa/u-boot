@@ -664,6 +664,7 @@ F:	drivers/serial/serial_msm_geni.c
 F:	drivers/spmi/spmi-msm.c
 F:	drivers/usb/dwc3/dwc3-qcom*.c
 F:	drivers/usb/host/ehci-msm.c
+F:	drivers/video/bridge/simple_dp.c
 F:	drivers/video/panel-radxa-10fhd.c
 F:	test/py/tests/test_radxacfg.py
 N:	qcom
