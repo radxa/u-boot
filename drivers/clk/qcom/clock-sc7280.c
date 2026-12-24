@@ -21,6 +21,9 @@
 #define USB3_PRIM_PHY_AUX_CLK_CMD_RCGR 0xf064
 #define USB30_SEC_MASTER_CLK_CMD_RCGR 0x9e020
 #define USB30_SEC_MOCK_UTMI_CLK_CMD_RCGR 0x9e038
+#define PCIE_0_AUX_CLK_CMD_RCGR 0x6b058
+#define PCIE0_PHY_RCHNG_CMD_RCGR 0x6b03c
+#define PCIE_0_PIPE_CLK_PHY_MUX 0x6b054
 #define PCIE_1_AUX_CLK_CMD_RCGR 0x8d058
 #define PCIE1_PHY_RCHNG_CMD_RCGR 0x8d03c
 #define PCIE_1_PIPE_CLK_PHY_MUX 0x8d054
@@ -123,6 +126,7 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 {
 	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
 	const struct freq_tbl *freq;
+	u32 cmd_rcgr;
 	uintptr_t cbcr;
 
 	if (clk->id < priv->data->num_clks)
@@ -163,8 +167,11 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 	case GCC_USB3_SEC_PHY_AUX_CLK_SRC:
 		clk_rcg_set_rate(priv->base, USB30_PRIM_MOCK_UTMI_CLK_CMD_RCGR, 1, 0);
 		return 19200000;
+	case GCC_PCIE0_PHY_RCHNG_CLK:
 	case GCC_PCIE1_PHY_RCHNG_CLK:
-		clk_rcg_set_rate(priv->base, PCIE1_PHY_RCHNG_CMD_RCGR, 5, CFG_CLK_SRC_GPLL0_EVEN);
+		cmd_rcgr = clk->id == GCC_PCIE0_PHY_RCHNG_CLK ?
+			PCIE0_PHY_RCHNG_CMD_RCGR : PCIE1_PHY_RCHNG_CMD_RCGR;
+		clk_rcg_set_rate(priv->base, cmd_rcgr, 3, CFG_CLK_SRC_GPLL0_EVEN);
 		return 100000000;
 	case GCC_UFS_PHY_AXI_CLK:
 		freq = qcom_find_freq(ftbl_gcc_ufs_phy_axi_clk_src, rate);
@@ -227,6 +234,14 @@ static const struct gate_clk sc7280_clks[] = {
 	GATE_CLK_POLLED(GCC_USB3_SEC_PHY_COM_AUX_CLK, 0x9e058, BIT(0), 0x9e058),
 	GATE_CLK_POLLED(GCC_PCIE_CLKREF_EN, 0x8c004, BIT(0), 0x8c004),
 
+	GATE_CLK(GCC_PCIE_0_PIPE_CLK, 0x52008, BIT(4)),
+	GATE_CLK(GCC_PCIE_0_AUX_CLK, 0x52008, BIT(3)),
+	GATE_CLK(GCC_PCIE_0_CFG_AHB_CLK, 0x52008, BIT(2)),
+	GATE_CLK(GCC_PCIE_0_MSTR_AXI_CLK, 0x52008, BIT(1)),
+	GATE_CLK(GCC_PCIE_0_SLV_AXI_CLK, 0x52008, BIT(0)),
+	GATE_CLK(GCC_PCIE_0_SLV_Q2A_AXI_CLK, 0x52008, BIT(5)),
+	GATE_CLK(GCC_PCIE0_PHY_RCHNG_CLK, 0x52000, BIT(22)),
+	GATE_CLK(GCC_AGGRE_NOC_PCIE_0_AXI_CLK, 0x52000, BIT(12)),
 	GATE_CLK(GCC_PCIE_1_PIPE_CLK, 0x52000, BIT(30)),
 	GATE_CLK(GCC_PCIE_1_AUX_CLK, 0x52000, BIT(29)),
 	GATE_CLK(GCC_PCIE_1_CFG_AHB_CLK, 0x52000, BIT(28)),
@@ -324,6 +339,17 @@ static int sc7280_enable(struct clk *clk)
 		qcom_gate_clk_en(priv, GCC_USB3_SEC_PHY_AUX_CLK);
 		qcom_gate_clk_en(priv, GCC_USB3_SEC_PHY_COM_AUX_CLK);
 		break;
+	case GCC_PCIE_0_PIPE_CLK_SRC:
+	case GCC_PCIE_1_PIPE_CLK_SRC:
+		/* The PIPE branch selects its PHY parent below. */
+		return 0;
+	case GCC_PCIE_0_PIPE_CLK:
+		clk_phy_mux_enable(priv->base, PCIE_0_PIPE_CLK_PHY_MUX, true);
+		break;
+	case GCC_PCIE_0_AUX_CLK:
+		clk_rcg_set_rate_mnd(priv->base, PCIE_0_AUX_CLK_CMD_RCGR, 1, 0, 0,
+				     CFG_CLK_SRC_CXO, 16);
+		break;
 	case GCC_PCIE_1_PIPE_CLK:
 		clk_phy_mux_enable(priv->base, PCIE_1_PIPE_CLK_PHY_MUX, true);
 		break;
@@ -373,6 +399,7 @@ static const struct qcom_power_map sc7280_gdscs[] = {
 	[GCC_UFS_PHY_GDSC] = { .reg = 0x77004, .flags = VOTABLE },
 	[GCC_USB30_PRIM_GDSC] = { .reg = 0xf004, .flags = VOTABLE },
 	[GCC_USB30_SEC_GDSC] = { .reg = 0x9e004, .flags = VOTABLE },
+	[GCC_PCIE_0_GDSC] = { .reg = 0x6b004, .flags = VOTABLE },
 	[GCC_PCIE_1_GDSC] = { .reg = 0x8d004, .flags = VOTABLE },
 };
 
