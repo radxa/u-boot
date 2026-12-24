@@ -18,7 +18,7 @@
 #include <linux/iopoll.h>
 #include <linux/rational.h>
 
-#include "clock-qcom.h"
+#include "dispcc.h"
 
 #define PLL1_BASE			0x1000
 #define PLL_MODE			0x00
@@ -45,27 +45,10 @@
 #define MDSS_DPTX2_LINK_CMD_RCGR	0x2284
 #define MDSS_DPTX2_AUX_CMD_RCGR		0x22e8
 #define MDSS_AHB_CMD_RCGR		0x2364
-#define CMD_UPDATE			BIT(0)
-#define CMD_ROOT_EN			BIT(1)
-#define CMD_ROOT_OFF			BIT(31)
-#define CFG_SRC_DIV			GENMASK(4, 0)
-#define CFG_SRC_SEL			GENMASK(10, 8)
-#define CFG_MODE			GENMASK(13, 12)
-#define CFG_DUAL_EDGE			2
-#define CFG_HW_CLK_CTRL			BIT(20)
-#define SRC_XO				0
 #define SRC_DP2_PHY_LINK		3
 #define SRC_PLL1_MAIN			4
 #define SRC_DP2_PHY_VCO_DIV		6
-#define MND_MASK			GENMASK(15, 0)
-
 #define MDSS_GDSCR			0x3000
-#define GDSC_HW_CONTROL			BIT(1)
-#define GDSC_SW_OVERRIDE		BIT(2)
-#define GDSC_RETAIN_FF			BIT(11)
-#define GDSC_CLK_DIS_WAIT		GENMASK(15, 12)
-#define GDSC_EN_FEW_WAIT		GENMASK(19, 16)
-#define GDSC_EN_REST_WAIT		GENMASK(23, 20)
 #define DISP_CC_XO_CBCR			0x605c
 
 #define XO_RATE				19200000
@@ -132,43 +115,6 @@ static int dispcc_enable_pll1(phys_addr_t base)
 	return 0;
 }
 
-static int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n)
-{
-	u32 cfg, val;
-
-	cfg = FIELD_PREP(CFG_SRC_SEL, src) | FIELD_PREP(CFG_SRC_DIV, 2 * div - 1);
-	if (n) {
-		/* Dual-edge mode stores ~(N - M) and the complement of 2D. */
-		writel(m, cmd + RCG_M_REG);
-		writel(~(n - m) & MND_MASK, cmd + RCG_N_REG);
-		writel(~min(n, 2 * (n - m)) & MND_MASK, cmd + RCG_D_REG);
-		cfg |= FIELD_PREP(CFG_MODE, CFG_DUAL_EDGE);
-	}
-
-	clrsetbits_le32(cmd + RCG_CFG_REG, CFG_SRC_SEL | CFG_SRC_DIV | CFG_MODE |
-			CFG_HW_CLK_CTRL, cfg);
-	setbits_le32(cmd, CMD_UPDATE);
-
-	return readl_poll_timeout(cmd, val, !(val & CMD_UPDATE), 1000);
-}
-
-/* Keep shared roots running across the switch regardless of branch votes. */
-static int dispcc_set_shared_rcg(phys_addr_t cmd, u32 src, u32 div)
-{
-	bool forced = readl(cmd) & CMD_ROOT_EN;
-	u32 val;
-	int ret;
-
-	setbits_le32(cmd, CMD_ROOT_EN);
-	ret = readl_poll_timeout(cmd, val, !(val & CMD_ROOT_OFF), 500);
-	if (!ret)
-		ret = dispcc_set_rcg(cmd, src, div, 0, 0);
-	if (!forced)
-		clrbits_le32(cmd, CMD_ROOT_EN);
-
-	return ret;
-}
-
 static ulong dispcc_set_dp_rate(struct clk *clk, ulong rate)
 {
 	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
@@ -223,71 +169,42 @@ static ulong dispcc_set_rate(struct clk *clk, ulong rate)
 	}
 }
 
-static int dispcc_enable(struct clk *clk)
+static int sc8280xp_configure_root(phys_addr_t base, ulong id, const unsigned int *users)
 {
-	struct dispcc_priv *cc = dev_get_priv(dev_get_parent(clk->dev));
-	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
-	phys_addr_t base = priv->base;
-	int ret = 0;
+	int ret;
 
-	if (clk->id >= ARRAY_SIZE(dispcc_clks) || !dispcc_clks[clk->id].reg)
-		return -ENOENT;
-
-	/* A handle may also be released after a partial clk_get_bulk(). */
-	if (cc->users[clk->id])
-		goto enabled;
-
-	switch (clk->id) {
+	switch (id) {
 	case DISP_CC_MDSS_AHB_CLK:
-		ret = dispcc_set_shared_rcg(base + MDSS_AHB_CMD_RCGR, SRC_XO, 1);
-		break;
+		return dispcc_set_shared_rcg(base + MDSS_AHB_CMD_RCGR, SRC_XO, 1);
 	case DISP_CC_MDSS_DPTX2_AUX_CLK:
-		ret = dispcc_set_rcg(base + MDSS_DPTX2_AUX_CMD_RCGR, SRC_XO, 1, 0, 0);
-		break;
+		return dispcc_set_rcg(base + MDSS_DPTX2_AUX_CMD_RCGR, SRC_XO, 1, 0, 0);
 	case DISP_CC_MDSS_VSYNC_CLK:
-		ret = dispcc_set_rcg(base + MDSS_VSYNC_CMD_RCGR, SRC_XO, 1, 0, 0);
-		break;
+		return dispcc_set_rcg(base + MDSS_VSYNC_CMD_RCGR, SRC_XO, 1, 0, 0);
 	case DISP_CC_MDSS_MDP_CLK:
 	case DISP_CC_MDSS_MDP_LUT_CLK:
-		if (cc->users[DISP_CC_MDSS_MDP_CLK] || cc->users[DISP_CC_MDSS_MDP_LUT_CLK])
-			break;
+		if (users[DISP_CC_MDSS_MDP_CLK] || users[DISP_CC_MDSS_MDP_LUT_CLK])
+			return 0;
 		ret = dispcc_enable_pll1(base);
 		if (ret)
 			return ret;
-		ret = dispcc_set_shared_rcg(base + MDSS_MDP_CMD_RCGR, SRC_PLL1_MAIN, 3);
-		break;
+		return dispcc_set_shared_rcg(base + MDSS_MDP_CMD_RCGR, SRC_PLL1_MAIN, 3);
+	default:
+		return 0;
 	}
-	if (ret)
-		return ret;
+}
 
-	ret = qcom_gate_clk_en(priv, clk->id);
-	if (ret) {
-		clrbits_le32(base + dispcc_clks[clk->id].reg, BIT(0));
-		return ret;
-	}
+static int dispcc_enable(struct clk *clk)
+{
+	struct dispcc_priv *cc = dev_get_priv(dev_get_parent(clk->dev));
 
-enabled:
-	clk->data++;
-	cc->users[clk->id]++;
-	return 0;
+	return dispcc_enable_branch(clk, cc->users, sc8280xp_configure_root);
 }
 
 static int dispcc_disable(struct clk *clk)
 {
 	struct dispcc_priv *cc = dev_get_priv(dev_get_parent(clk->dev));
-	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
 
-	if (clk->id >= ARRAY_SIZE(dispcc_clks) || !dispcc_clks[clk->id].reg)
-		return -ENOENT;
-
-	if (!clk->data)
-		return 0;
-
-	clk->data--;
-	if (!--cc->users[clk->id])
-		clrbits_le32(priv->base + dispcc_clks[clk->id].reg, BIT(0));
-
-	return 0;
+	return dispcc_disable_branch(clk, cc->users);
 }
 
 static int dispcc_probe(struct udevice *dev)
@@ -316,12 +233,7 @@ static int dispcc_probe(struct udevice *dev)
 		goto disable_pd;
 
 	setbits_le32(base + DISP_CC_XO_CBCR, BIT(0));
-
-	/* Leave GDSC under software control while U-Boot drives the display. */
-	clrsetbits_le32(base + MDSS_GDSCR, GDSC_HW_CONTROL | GDSC_SW_OVERRIDE |
-			GDSC_CLK_DIS_WAIT | GDSC_EN_FEW_WAIT | GDSC_EN_REST_WAIT,
-			FIELD_PREP(GDSC_CLK_DIS_WAIT, 15) | FIELD_PREP(GDSC_EN_FEW_WAIT, 2) |
-			FIELD_PREP(GDSC_EN_REST_WAIT, 2) | GDSC_RETAIN_FF);
+	dispcc_init_gdsc(base + MDSS_GDSCR);
 
 	return 0;
 

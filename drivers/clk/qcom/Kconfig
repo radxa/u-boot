@@ -204,9 +204,13 @@ config CLK_QCOM_SC8280XP
 	  on the Snapdragon SC8280XP SoC. This driver supports the clocks
 	  and resets exposed by the GCC hardware block.
 
+config CLK_QCOM_DISPCC
+	bool
+
 config CLK_QCOM_DISPCC_SC8280XP
 	bool "Qualcomm SC8280XP display clock controller"
 	depends on CLK_QCOM_SC8280XP && POWER_DOMAIN
+	select CLK_QCOM_DISPCC
 	select LIB_RATIONAL
 	select QCOM_RPMH_POWER_DOMAIN
 	help
