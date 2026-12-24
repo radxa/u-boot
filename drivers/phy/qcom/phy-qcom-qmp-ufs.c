@@ -1418,9 +1418,9 @@ static void qmp_ufs_pcs_init(struct qmp_ufs_priv *qmp, const struct qmp_ufs_cfg_
 
 static void qmp_ufs_init_registers(struct qmp_ufs_priv *qmp, const struct qmp_ufs_cfg *cfg)
 {
-	/* Only 'PHY_MODE_UFS_HS_B' mode is supported */
 	qmp_ufs_serdes_init(qmp, &cfg->tbls);
-	qmp_ufs_serdes_init(qmp, &cfg->tbls_hs_b);
+	if (qmp->mode == PHY_MODE_UFS_HS_B)
+		qmp_ufs_serdes_init(qmp, &cfg->tbls_hs_b);
 	qmp_ufs_serdes_init(qmp, &cfg->tbls_hs_g4);
 	qmp_ufs_lanes_init(qmp, &cfg->tbls);
 	qmp_ufs_pcs_init(qmp, &cfg->tbls);
@@ -1798,7 +1798,7 @@ static int qmp_ufs_set_mode(struct phy *phy, enum phy_mode mode, int submode)
 {
 	struct qmp_ufs_priv *qmp = dev_get_priv(phy->dev);
 
-	if (mode != PHY_MODE_UFS_HS_B)
+	if (mode != PHY_MODE_UFS_HS_A && mode != PHY_MODE_UFS_HS_B)
 		return -EINVAL;
 
 	qmp->mode = mode;
