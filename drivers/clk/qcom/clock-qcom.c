@@ -189,8 +189,10 @@ void clk_rcg_set_rate(phys_addr_t base, uint32_t cmd_rcgr, int div,
 	 * Set the divider; HW permits fraction dividers (+0.5), but
 	 * for simplicity, we will support integers only
 	 */
-	if (div)
+	if (div) {
+		cfg &= ~CFG_SRC_DIV_MASK;
 		cfg |= (2 * div - 1) & CFG_SRC_DIV_MASK;
+	}
 
 	writel(cfg, base + cmd_rcgr + RCG_CFG_REG); /* Write new clock configuration */
 
