@@ -219,26 +219,20 @@ static void dp_timing(struct qcom_dp *dp, const struct display_timing *t)
 
 static int dp_transfer_unit(struct qcom_dp *dp, u32 pixel_hz)
 {
-	u32 link = DP_LINK_HZ / 1000, pixel = pixel_hz / 1000;
-	u32 size, valid, delay;
+	struct qcom_dp_tu tu;
+	u32 mod = 0;
+	int ret;
 
-	/*
-	 * RGB888 needs three symbols per pixel. Choose the smallest legal
-	 * transfer unit with an integral valid boundary, so the link never
-	 * needs fractional boundary modulation or accumulates rounding error.
-	 */
-	for (size = 32; size <= 64; size++)
-		if (!(size * pixel * 3 % (DP_LANES * link)))
-			break;
-	if (size > 64)
-		return -EINVAL;
+	ret = qcom_dp_calc_tu(pixel_hz, DP_LANES, DP_LINK_HZ / DP_BW_UNIT_HZ, &tu);
+	if (ret)
+		return ret;
 
-	valid = size * pixel * 3 / (DP_LANES * link);
-	/* Allow four pixel clocks of FIFO headroom in addition to stuffing. */
-	delay = size - valid + DIV_ROUND_UP(4 * link, pixel);
-	writel(size - 1, dp->link + TU_SIZE);
-	writel(valid | delay << 16, dp->link + VALID_BOUNDARY);
-	writel(0, dp->link + VALID_BOUNDARY_2);
+	if (tu.upper_count)
+		mod = BIT(0) | (tu.valid - 1) << 1 | tu.upper_count << 16 | tu.lower_count << 20;
+
+	writel(tu.size - 1, dp->link + TU_SIZE);
+	writel(tu.valid | tu.delay << 16, dp->link + VALID_BOUNDARY);
+	writel(mod, dp->link + VALID_BOUNDARY_2);
 
 	return 0;
 }

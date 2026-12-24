@@ -150,3 +150,47 @@ void qcom_dp_choose_mode(u8 *edid, int size, struct display_timing *timing)
 
 	*timing = dp_modes[best];
 }
+
+/*
+ * Alternate adjacent valid boundaries to carry RGB888. Prefer the shortest
+ * exact cycle. For arbitrary EDID clocks, minimize excess capacity per
+ * symbol without ever rounding down the required payload.
+ */
+int qcom_dp_calc_tu(u32 pixel_hz, u8 lanes, u8 bw, struct qcom_dp_tu *tu)
+{
+	u32 pixel = pixel_hz / 1000;
+	u32 link = bw * (DP_BW_UNIT_HZ / 1000);
+	u32 capacity = lanes * link;
+	u32 count, size, best_error = 1, best_period = 0;
+
+	if (!pixel || pixel * 3 >= capacity)
+		return -EINVAL;
+
+	for (count = 1; count <= 30; count++) {
+		for (size = 32; size <= 64; size++) {
+			u32 symbols = size * pixel * 3;
+			u32 rem = (symbols % capacity) * count;
+			u32 upper = DIV_ROUND_UP(rem, capacity);
+			u32 lower = count - upper;
+			u32 error = upper * capacity - rem;
+			u32 period = size * count;
+
+			if (upper > 15 || lower > 15 ||
+			    (u64)error * best_period >= (u64)best_error * period)
+				continue;
+
+			best_error = error;
+			best_period = period;
+			tu->size = size;
+			tu->valid = DIV_ROUND_UP(symbols, capacity);
+			tu->upper_count = lower ? upper : 0;
+			tu->lower_count = upper ? lower : 0;
+			/* Cover stuffing and four pixels of FIFO headroom. */
+			tu->delay = size - symbols / capacity + DIV_ROUND_UP(4 * link, pixel);
+			if (!error)
+				return 0;
+		}
+	}
+
+	return best_period ? 0 : -ERANGE;
+}

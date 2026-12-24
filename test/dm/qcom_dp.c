@@ -68,3 +68,41 @@ static int dm_test_qcom_dp_modes(struct unit_test_state *uts)
 }
 
 DM_TEST(dm_test_qcom_dp_modes, 0);
+
+static int dm_test_qcom_dp_tu(struct unit_test_state *uts)
+{
+	static const u32 clocks[] = { 25200000, 74250000, 148500000 };
+	static const u8 rates[] = { 6, 10, 20, 30 };
+	struct qcom_dp_tu tu;
+	int i, j, lanes;
+
+	for (lanes = 1; lanes <= 4; lanes *= 2) {
+		for (i = 0; i < ARRAY_SIZE(rates); i++) {
+			u32 capacity = lanes * rates[i] * 27000;
+
+			for (j = 0; j < ARRAY_SIZE(clocks); j++) {
+				u32 pixel = clocks[j] / 1000;
+				u32 count, symbols;
+				int ret;
+
+				ret = qcom_dp_calc_tu(clocks[j], lanes, rates[i], &tu);
+				if (pixel * 3 >= capacity) {
+					ut_asserteq(-EINVAL, ret);
+					continue;
+				}
+				ut_assertok(ret);
+				ut_assert(tu.size >= 32 && tu.size <= 64);
+				ut_assert(tu.upper_count <= 15 && tu.lower_count <= 15);
+				count = tu.upper_count + tu.lower_count;
+				if (!count)
+					count = 1;
+				symbols = tu.valid * count - tu.lower_count;
+				ut_asserteq(tu.size * pixel * 3 * count, symbols * capacity);
+			}
+		}
+	}
+
+	return 0;
+}
+
+DM_TEST(dm_test_qcom_dp_tu, 0);
