@@ -2,6 +2,33 @@
 
 #include <arm64/qcom/qcs6490-radxa-dragon-q6a.dts>
 
+/* Limit both SDCC core clocks to 50 MHz during boot. */
+&sdhc_1 {
+	max-frequency = <50000000>;
+};
+
+&sdhc_2 {
+	max-frequency = <50000000>;
+};
+
+&ufs_mem_hc {
+	reset-gpios = <&tlmm 175 GPIO_ACTIVE_LOW>;
+	vcc-supply = <&vreg_l7b_2p96>;
+	vccq-supply = <&vreg_l9b_1p2>;
+	vccq2-supply = <&vreg_l9b_1p2>;
+
+	/* The module connector is unreliable at HS-G4 Rate B. */
+	limit-hs-gear = <4>;
+	limit-gear-rate = "rate-a";
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l10c_0p88>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+};
+
 /*
  * XBL leaves the APSS watchdog running. Let the Qualcomm watchdog driver
  * stop it at probe before its level-triggered bite interrupt reaches EL3.
