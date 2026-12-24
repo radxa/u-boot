@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0+ OR MIT
+
+#include <arm64/qcom/qcs6490-radxa-dragon-q6a.dts>
+
+/*
+ * XBL leaves the APSS watchdog running. Let the Qualcomm watchdog driver
+ * stop it at probe before its level-triggered bite interrupt reaches EL3.
+ */
+&watchdog {
+	status = "okay";
+};
