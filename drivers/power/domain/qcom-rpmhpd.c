@@ -11,6 +11,7 @@
 #include <power-domain-uclass.h>
 #include <soc/qcom/cmd-db.h>
 #include <soc/qcom/rpmh.h>
+#include <soc/qcom/rpmhpd.h>
 #include <dt-bindings/power/qcom-rpmpd.h>
 #include <dm/device_compat.h>
 
@@ -27,6 +28,10 @@
  *                      derived from cmd-db
  * @level_count:        Number of levels supported by the power domain. max
  *                      being 16 (0 - 15)
+ * @votes:              explicit OPP requests per corner
+ * @keep_boot:          preserve the inherited vote on a shared rail
+ * @boot_valid:         boot corner has been sampled
+ * @boot_corner:        inherited request before the first OPP vote
  * @users:              number of consumers holding this domain on
  * @res_name:           Resource name used for cmd-db lookup
  * @addr:               Resource address as looped up using resource name from
@@ -40,6 +45,10 @@ struct rpmhpd {
 	unsigned int	enable_corner;
 	u32		level[RPMH_ARC_MAX_LEVELS];
 	size_t		level_count;
+	unsigned int	votes[RPMH_ARC_MAX_LEVELS];
+	bool		keep_boot;
+	bool		boot_valid;
+	unsigned int	boot_corner;
 	unsigned int	users;
 	const char	*res_name;
 	u32		addr;
@@ -72,11 +81,22 @@ static const struct rpmhpd_desc sa8775p_desc = {
 	.num_pds = ARRAY_SIZE(sa8775p_rpmhpds),
 };
 
-/*
- * The SC8280XP display pipeline needs SVS for a 270 MHz DP link clock.
- * Select a level, not a hardware corner number, as the mapping is SoC
- * specific and supplied by the command database.
- */
+/* CX already powers other boot devices. Only explicit OPP votes may raise it. */
+static struct rpmhpd sc7280_cx = {
+	.res_name = "cx.lvl",
+	.keep_boot = true,
+};
+
+static struct rpmhpd *sc7280_rpmhpds[] = {
+	[SC7280_CX] = &sc7280_cx,
+};
+
+static const struct rpmhpd_desc sc7280_desc = {
+	.rpmhpds = sc7280_rpmhpds,
+	.num_pds = ARRAY_SIZE(sc7280_rpmhpds),
+};
+
+/* Baseline for DISPCC before the DP and MDP consumers request their OPPs. */
 static struct rpmhpd sc8280xp_mmcx = {
 	.res_name = "mmcx.lvl",
 	.min_level = RPMH_REGULATOR_LEVEL_SVS,
@@ -108,7 +128,7 @@ static const struct udevice_id rpmhpd_match_table[] = {
 	{ .compatible = "qcom,sa8540p-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sar2130p-rpmhpd", .data = (ulong)&stub_desc},
 	{ .compatible = "qcom,sc7180-rpmhpd", .data = (ulong)&stub_desc },
-	{ .compatible = "qcom,sc7280-rpmhpd", .data = (ulong)&stub_desc },
+	{ .compatible = "qcom,sc7280-rpmhpd", .data = (ulong)&sc7280_desc },
 	{ .compatible = "qcom,sc8180x-rpmhpd", .data = (ulong)&stub_desc },
 	{ .compatible = "qcom,sc8280xp-rpmhpd", .data = (ulong)&sc8280xp_desc },
 	{ .compatible = "qcom,sdm670-rpmhpd", .data = (ulong)&stub_desc },
@@ -130,99 +150,182 @@ static const struct udevice_id rpmhpd_match_table[] = {
 	{ }
 };
 
-static int rpmhpd_send_corner(struct rpmhpd *pd, int state,
-			      unsigned int corner, bool sync)
+static int rpmhpd_send_corner(struct rpmhpd *pd, unsigned int corner)
 {
 	struct tcs_cmd cmd = {
 		.addr = pd->addr,
 		.data = corner,
 	};
 
-	return rpmh_write(pd->dev, state, &cmd, 1);
+	return rpmh_write(pd->dev, RPMH_ACTIVE_ONLY_STATE, &cmd, 1);
 }
 
-static int rpmhpd_power_on(struct power_domain *pd)
+static struct rpmhpd *rpmhpd_lookup(struct power_domain *pd)
 {
+	const struct rpmhpd_desc *desc = (const void *)dev_get_driver_data(pd->dev);
+
+	if (!desc || pd->id >= desc->num_pds)
+		return NULL;
+
+	return desc->rpmhpds[pd->id];
+}
+
+static unsigned int rpmhpd_corner(struct rpmhpd *pd)
+{
+	unsigned int floor = pd->users ? pd->enable_corner : pd->boot_corner;
+	unsigned int i;
+
+	for (i = pd->level_count; i > floor + 1; i--)
+		if (pd->votes[i - 1])
+			return i - 1;
+
+	return floor;
+}
+
+static int rpmhpd_update(struct rpmhpd *pd, unsigned int old)
+{
+	unsigned int corner = rpmhpd_corner(pd);
+
+	if (corner == old)
+		return 0;
+
+	return rpmhpd_send_corner(pd, corner);
+}
+
+static int rpmhpd_power_on(struct power_domain *domain)
+{
+	struct rpmhpd *pd = rpmhpd_lookup(domain);
+	unsigned int old;
 	int ret;
-	unsigned int corner;
-	struct rpmhpd **rpmhpds;
-	const struct rpmhpd_desc *desc;
-	struct rpmhpd *curr_rpmhpd;
 
-	desc = (const struct rpmhpd_desc *)dev_get_driver_data(pd->dev);
-	if (!desc)
-		return -EINVAL;
-
-	rpmhpds = desc->rpmhpds;
-
-	/*
-	 * Do nothing for undefined power domains. Platforms using the stub
-	 * descriptor have none at all, the rails are left as the previous
-	 * boot stage configured them.
-	 */
-	if (pd->id >= desc->num_pds || !rpmhpds[pd->id]) {
-		log_debug("Power domain id (%ld) not supported\n", pd->id);
+	/* Leave unimplemented and boot-owned domains alone. */
+	if (!pd || pd->keep_boot)
 		return 0;
-	}
 
-	curr_rpmhpd = rpmhpds[pd->id];
-
-	if (curr_rpmhpd->users) {
-		curr_rpmhpd->users++;
-		return 0;
-	}
-
-	corner = curr_rpmhpd->enable_corner;
-
-	ret = rpmhpd_send_corner(curr_rpmhpd, RPMH_ACTIVE_ONLY_STATE, corner,
-				 false);
-	if (!ret)
-		curr_rpmhpd->users++;
+	old = rpmhpd_corner(pd);
+	pd->users++;
+	ret = rpmhpd_update(pd, old);
+	if (ret)
+		pd->users--;
 
 	return ret;
 }
 
-static int rpmhpd_power_off(struct power_domain *pd)
+static int rpmhpd_power_off(struct power_domain *domain)
 {
+	struct rpmhpd *pd = rpmhpd_lookup(domain);
+	unsigned int old;
 	int ret;
-	unsigned int corner;
-	struct rpmhpd **rpmhpds;
-	const struct rpmhpd_desc *desc;
-	struct rpmhpd *curr_rpmhpd;
 
-	desc = (const struct rpmhpd_desc *)dev_get_driver_data(pd->dev);
-	if (!desc)
-		return -EINVAL;
-
-	rpmhpds = desc->rpmhpds;
-
-	/*
-	 * Do nothing for undefined power domains. Platforms using the stub
-	 * descriptor have none at all, the rails are left as the previous
-	 * boot stage configured them.
-	 */
-	if (pd->id >= desc->num_pds || !rpmhpds[pd->id]) {
-		log_debug("Power domain id (%ld) not supported\n", pd->id);
+	if (!pd || !pd->users)
 		return 0;
-	}
 
-	curr_rpmhpd = rpmhpds[pd->id];
-
-	if (!curr_rpmhpd->users)
-		return 0;
-	if (curr_rpmhpd->users > 1) {
-		curr_rpmhpd->users--;
-		return 0;
-	}
-
-	corner = 0;
-
-	ret = rpmhpd_send_corner(curr_rpmhpd, RPMH_ACTIVE_ONLY_STATE, corner,
-				 false);
-	if (!ret)
-		curr_rpmhpd->users--;
+	old = rpmhpd_corner(pd);
+	pd->users--;
+	ret = rpmhpd_update(pd, old);
+	if (ret)
+		pd->users++;
 
 	return ret;
+}
+
+static int rpmhpd_find_opp(struct udevice *dev, u32 min_hz, u32 *hz, u32 *level)
+{
+	ofnode table, opp, required = ofnode_null();
+	u64 rate, best = U64_MAX;
+
+	table = ofnode_parse_phandle(dev_ofnode(dev), "operating-points-v2", 0);
+	if (!ofnode_valid(table))
+		return -ENOENT;
+
+	ofnode_for_each_subnode(opp, table) {
+		if (!ofnode_is_enabled(opp) || ofnode_read_u64(opp, "opp-hz", &rate) ||
+		    rate < min_hz || rate >= best)
+			continue;
+		best = rate;
+		required = ofnode_parse_phandle(opp, "required-opps", 0);
+	}
+
+	if (!ofnode_valid(required) || best > U32_MAX)
+		return -ERANGE;
+
+	if (hz)
+		*hz = best;
+	return ofnode_read_u32(required, "opp-level", level);
+}
+
+int rpmhpd_get_opp(struct udevice *dev, struct rpmhpd_vote *vote, u32 min_hz, u32 *hz)
+{
+	struct power_domain domain;
+	struct rpmhpd *pd;
+	unsigned int old, i;
+	u32 level;
+	int ret;
+
+	if (vote->domain)
+		return -EBUSY;
+
+	ret = rpmhpd_find_opp(dev, min_hz, hz, &level);
+	if (ret)
+		return ret;
+
+	ret = power_domain_get(dev, &domain);
+	if (ret)
+		return ret;
+	if (domain.dev->driver != DM_DRIVER_GET(qcom_rpmhpd_drv)) {
+		power_domain_free(&domain);
+		return -ENODEV;
+	}
+	pd = rpmhpd_lookup(&domain);
+	power_domain_free(&domain);
+	if (!pd)
+		return -ENODEV;
+
+	for (i = 0; i < pd->level_count; i++)
+		if (pd->level[i] >= level)
+			break;
+	if (i == pd->level_count)
+		return -ERANGE;
+
+	/* Sample the inherited ARC vote before touching a shared rail. */
+	if (pd->keep_boot && !pd->boot_valid) {
+		struct tcs_cmd cmd = { .addr = pd->addr };
+
+		ret = rpmh_read(pd->dev, RPMH_ACTIVE_ONLY_STATE, &cmd);
+		if (ret)
+			return ret;
+		if (cmd.data >= pd->level_count)
+			return -ERANGE;
+		pd->boot_corner = cmd.data;
+		pd->boot_valid = true;
+	}
+
+	old = rpmhpd_corner(pd);
+	pd->votes[i]++;
+	ret = rpmhpd_update(pd, old);
+	if (ret) {
+		pd->votes[i]--;
+		return ret;
+	}
+
+	vote->corner = i;
+	vote->domain = pd;
+	return 0;
+}
+
+int rpmhpd_put_opp(struct rpmhpd_vote *vote)
+{
+	struct rpmhpd *pd = vote->domain;
+	unsigned int old;
+
+	if (!pd)
+		return 0;
+
+	old = rpmhpd_corner(pd);
+	pd->votes[vote->corner]--;
+	vote->domain = NULL;
+
+	return rpmhpd_update(pd, old);
 }
 
 static int rpmhpd_update_level_mapping(struct rpmhpd *rpmhpd)
