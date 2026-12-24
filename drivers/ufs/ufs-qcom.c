@@ -176,31 +176,34 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 static u32 ufs_qcom_get_hs_gear(struct ufs_hba *hba)
 {
 	struct ufs_qcom_priv *priv = dev_get_priv(hba->dev);
+	u32 gear = UFS_HS_G3;
 
-	/* Controllers from major version 4 on tell which gears they support */
 	if (priv->hw_ver.major >= 0x4)
-		return UFS_QCOM_MAX_GEAR(ufshcd_readl(hba, REG_UFS_PARAM0));
+		gear = UFS_QCOM_MAX_GEAR(ufshcd_readl(hba, REG_UFS_PARAM0));
 
-	/* Default is HS-G3 */
-	return UFS_HS_G3;
+	return min(gear, priv->gear_limit);
 }
 
 static int ufs_get_max_pwr_mode(struct ufs_hba *hba,
 				struct ufs_pwr_mode_info *max_pwr_info)
 {
 	struct ufs_qcom_priv *priv = dev_get_priv(hba->dev);
+	struct ufs_pa_layer_attr *pwr = &max_pwr_info->info;
 	u32 max_gear = ufs_qcom_get_hs_gear(hba);
 
-	max_pwr_info->info.gear_rx = min(max_pwr_info->info.gear_rx, max_gear);
-	/* Qualcomm UFS only support symmetric Gear */
-	max_pwr_info->info.gear_tx = max_pwr_info->info.gear_rx;
+	/* Both directions must use the same gear. */
+	max_gear = min(max_gear, min(pwr->gear_rx, pwr->gear_tx));
+	pwr->gear_rx = max_gear;
+	pwr->gear_tx = max_gear;
+	pwr->hs_rate = priv->hs_rate;
 
-	if (priv->hw_ver.major >= 0x4 && max_pwr_info->info.gear_rx > UFS_HS_G3)
+	if (priv->hw_ver.major >= 0x4 && max_gear > UFS_HS_G3)
 		ufshcd_dme_set(hba,
 			       UIC_ARG_MIB(PA_TXHSADAPTTYPE),
 			       PA_INITIAL_ADAPT);
 
-	dev_info(hba->dev, "Max HS Gear: %d\n", max_pwr_info->info.gear_rx);
+	dev_info(hba->dev, "Max HS Gear: %u, Rate %c\n", max_gear,
+		 priv->hs_rate == PA_HS_MODE_A ? 'A' : 'B');
 
 	return 0;
 }
@@ -208,6 +211,7 @@ static int ufs_get_max_pwr_mode(struct ufs_hba *hba,
 static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 {
 	struct ufs_qcom_priv *priv = dev_get_priv(hba->dev);
+	enum phy_mode mode;
 	struct phy phy;
 	int ret;
 
@@ -229,11 +233,10 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	 * Let the PHY know the highest gear we may switch to, some need
 	 * gear specific settings. PHY drivers without those don't care.
 	 */
-	ret = generic_phy_set_mode(&phy, PHY_MODE_UFS_HS_B,
-				   ufs_qcom_get_hs_gear(hba));
-	if (ret && ret != -ENOSYS)
-		dev_warn(hba->dev, "%s: phy set mode failed, ret = %d\n",
-			 __func__, ret);
+	mode = priv->hs_rate == PA_HS_MODE_A ? PHY_MODE_UFS_HS_A : PHY_MODE_UFS_HS_B;
+	ret = generic_phy_set_mode(&phy, mode, ufs_qcom_get_hs_gear(hba));
+	if (ret && (ret != -ENOSYS || mode == PHY_MODE_UFS_HS_A))
+		return ret;
 
 	/* phy initialization */
 	ret = generic_phy_init(&phy);
@@ -685,7 +688,20 @@ static int ufs_qcom_probe(struct udevice *dev)
 {
 	struct ufs_qcom_priv *priv = dev_get_priv(dev);
 	struct icc_path *path;
+	const char *rate;
 	int ret;
+
+	priv->gear_limit = dev_read_u32_default(dev, "limit-hs-gear", U32_MAX);
+	if (!priv->gear_limit)
+		return -EINVAL;
+
+	rate = dev_read_string(dev, "limit-gear-rate");
+	if (!rate || !strcmp(rate, "rate-b"))
+		priv->hs_rate = PA_HS_MODE_B;
+	else if (!strcmp(rate, "rate-a"))
+		priv->hs_rate = PA_HS_MODE_A;
+	else
+		return -EINVAL;
 
 	path = of_icc_get(dev, "ufs-ddr");
 	if (!IS_ERR(path))

@@ -7,6 +7,7 @@
 
 #include <reset.h>
 #include <linux/bitfield.h>
+#include "unipro.h"
 
 #define MPHY_TX_FSM_STATE       0x41
 #define TX_FSM_HIBERN8          0x1
@@ -139,6 +140,8 @@ struct ufs_qcom_priv {
 	struct udevice *vccq2;
 
 	struct ufs_hw_version hw_ver;
+	u32 gear_limit;
+	enum ufs_hs_gear_rate hs_rate;
 
 	/* Reset control of HCI */
 	struct reset_ctl core_reset;
