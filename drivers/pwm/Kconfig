@@ -11,6 +11,13 @@ config DM_PWM
 	  frequency/period can be controlled along with the proportion of that
 	  time that the signal is high.
 
+config PWM_QCOM_LPG
+	bool "Qualcomm PM8350C LPG PWM"
+	depends on DM_PWM && PMIC_QCOM
+	help
+	  Use the PM8350C light pulse generator in direct PWM mode for
+	  applications such as display backlights.
+
 config PWM_IMX
 	bool "Enable support for i.MX27 and later PWM"
 	depends on MACH_IMX
