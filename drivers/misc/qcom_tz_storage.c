@@ -233,19 +233,21 @@ static int qcom_tz_storage_probe(struct udevice *dev)
 	ret = qcom_tz_storage_cmd(priv, TZ_STORAGE_GET_INFO, 0, sizeof(*info), info);
 	if (ret) {
 		dev_dbg(dev, "no TrustZone storage: %d\n", ret);
-		return ret;
+		goto free_shared;
 	}
 
 	priv->block_size = le32_to_cpu(info->block_size);
 	priv->total_blocks = le64_to_cpu(info->total_blocks);
 	if (!priv->block_size || !priv->total_blocks ||
-	    priv->block_size > TZ_STORAGE_MAX_XFER)
-		return -EINVAL;
+	    priv->block_size > TZ_STORAGE_MAX_XFER) {
+		ret = -EINVAL;
+		goto free_shared;
+	}
 
 	ret = blk_create_devicef(dev, "qcom_tz_storage_blk", "blk", UCLASS_FIRMWARE,
 				 -1, priv->block_size, priv->total_blocks, &bdev);
 	if (ret)
-		return ret;
+		goto free_shared;
 
 	desc = dev_get_uclass_plat(bdev);
 	snprintf(desc->vendor, sizeof(desc->vendor), "Qualcomm TZ");
@@ -255,10 +257,12 @@ static int qcom_tz_storage_probe(struct udevice *dev)
 		 (int)sizeof(desc->revision) - 1, info->fw_version);
 
 	ret = blk_probe_or_unbind(bdev);
-	if (ret)
-		return ret;
+	if (!ret)
+		return 0;
 
-	return 0;
+free_shared:
+	lmb_free(shared, TZ_STORAGE_SHARED_SIZE, LMB_NONE);
+	return ret;
 }
 
 /*
