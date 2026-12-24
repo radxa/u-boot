@@ -60,6 +60,22 @@
 	data-lanes = <0 1>;
 };
 
+&pcie0 {
+	interconnects = <&aggre1_noc MASTER_PCIE_0 QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
+			<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+			 &cnoc2 SLAVE_PCIE_0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+	interconnect-names = "pcie-mem", "cpu-pcie";
+};
+
+&pcie1 {
+	interconnects = <&aggre1_noc MASTER_PCIE_1 QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
+			<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+			 &cnoc2 SLAVE_PCIE_1 QCOM_ICC_TAG_ACTIVE_ONLY>;
+	interconnect-names = "pcie-mem", "cpu-pcie";
+};
+
 &usb_1_qmpphy {
 	vdda-phy-supply = <&vreg_l1b_0p912>;
 	vdda-pll-supply = <&vreg_l6b_1p2>;
