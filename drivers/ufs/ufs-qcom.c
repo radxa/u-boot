@@ -308,56 +308,43 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 	return err;
 }
 
-/* Look for the maximum core_clk_unipro clock value */
-static u32 ufs_qcom_get_core_clk_unipro_max_freq(struct ufs_hba *hba)
+static u32 ufs_qcom_max_clk_rate(ofnode node, int index)
 {
-	struct ufs_qcom_priv *priv = dev_get_priv(hba->dev);
-	ofnode node = dev_ofnode(priv->hba->dev);
-	struct ofnode_phandle_args opp_table;
-	int pos, ret;
-	u32 clk = 0;
+	struct ofnode_phandle_args table;
+	ofnode opp;
+	u32 rate = 0;
+	u64 hz;
 
-	/* Get core_clk_unipro clock index */
-	pos = ofnode_stringlist_search(node, "clock-names", "core_clk_unipro");
-	if (pos < 0)
-		goto fallback;
-
-	/* Try parsing the opps */
-	if (!ofnode_parse_phandle_with_args(node, "required-opps",
-					    NULL, 0, 0, &opp_table) &&
-	    ofnode_device_is_compatible(opp_table.node, "operating-points-v2")) {
-		ofnode opp_node;
-
-		ofnode_for_each_subnode(opp_node, opp_table.node) {
-			u64 opp_clk;
-			/* opp-hw contains the OPP frequency */
-			ret = ofnode_read_u64_index(opp_node, "opp-hz", pos, &opp_clk);
-			if (ret)
+	if (!ofnode_parse_phandle_with_args(node, "operating-points-v2", NULL,
+					    0, 0, &table)) {
+		ofnode_for_each_subnode(opp, table.node) {
+			if (!ofnode_is_enabled(opp) ||
+			    ofnode_read_u64_index(opp, "opp-hz", index, &hz))
 				continue;
-
-			/* We don't handle larger clock values, ignore */
-			if (opp_clk > U32_MAX)
-				continue;
-
-			/* Only keep the largest value */
-			if (opp_clk > clk)
-				clk = opp_clk;
+			if (hz <= U32_MAX && hz > rate)
+				rate = hz;
 		}
-
-		/* If we get a valid clock, return it or check legacy*/
-		if (clk)
-			return clk;
 	}
 
-	/* Legacy freq-table-hz has a pair of u32 per clocks entry, min then max */
-	if (!ofnode_read_u32_index(node, "freq-table-hz", pos * 2 + 1, &clk) &&
-	    clk > 0)
-		return clk;
+	/* Legacy tables store a minimum and maximum for each clock. */
+	if (!rate)
+		ofnode_read_u32_index(node, "freq-table-hz", index * 2 + 1, &rate);
 
-fallback:
-	/* default for backwards compatibility */
-	return UNIPRO_CORE_CLK_FREQ_150_MHZ * 1000 * 1000;
-};
+	return rate;
+}
+
+static u32 ufs_qcom_get_core_clk_unipro_max_freq(struct ufs_hba *hba)
+{
+	ofnode node = dev_ofnode(hba->dev);
+	int index;
+	u32 rate = 0;
+
+	index = ofnode_stringlist_search(node, "clock-names", "core_clk_unipro");
+	if (index >= 0)
+		rate = ufs_qcom_max_clk_rate(node, index);
+
+	return rate ?: UNIPRO_CORE_CLK_FREQ_150_MHZ * 1000000;
+}
 
 static int ufs_qcom_set_clk_40ns_cycles(struct ufs_hba *hba,
 					u32 cycles_in_1us)
@@ -542,13 +529,7 @@ static void ufs_qcom_dev_ref_clk_ctrl(struct ufs_hba *hba, bool enable)
 	}
 }
 
-/*
- * Like Linux, run every clock which has a rate in the legacy freq-table-hz
- * property at its maximum. Previous boot stages may have left the source
- * clocks (most importantly the AXI clock) at a rate that is far too slow for
- * the high speed gears. core_clk_unipro is handled separately since the
- * UniPro timing attributes depend on it.
- */
+/* The UniPro clock is handled separately for the timing attributes. */
 static void ufs_qcom_set_max_clk_rates(struct udevice *dev)
 {
 	ofnode node = dev_ofnode(dev);
@@ -561,8 +542,8 @@ static void ufs_qcom_set_max_clk_rates(struct udevice *dev)
 	for (i = 0; !ofnode_read_string_index(node, "clock-names", i, &name); i++) {
 		if (!strcmp(name, "core_clk_unipro"))
 			continue;
-		if (ofnode_read_u32_index(node, "freq-table-hz", i * 2 + 1, &max_freq) ||
-		    !max_freq)
+		max_freq = ufs_qcom_max_clk_rate(node, i);
+		if (!max_freq)
 			continue;
 		if (clk_get_by_index(dev, i, &clk))
 			continue;
