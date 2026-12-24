@@ -8,10 +8,12 @@
  */
 
 #include <clk.h>
+#include <div64.h>
 #include <dm.h>
 #include <asm/io.h>
 #include <linux/bitfield.h>
 #include <linux/iopoll.h>
+#include <linux/rational.h>
 
 #include "dispcc.h"
 
@@ -49,6 +51,39 @@ int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n)
 	setbits_le32(cmd, CMD_UPDATE);
 
 	return readl_poll_timeout(cmd, val, !(val & CMD_UPDATE), 1000);
+}
+
+ulong dispcc_set_dp_rate(struct clk *clk, ulong rate, const struct dispcc_dp_clk *cfg)
+{
+	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
+	ulong parent_rate, m, n;
+	struct clk parent;
+	int ret;
+
+	/* The PHY provides both clocks once the link PLL has locked. */
+	ret = clk_get_by_index(clk->dev, cfg->parent, &parent);
+	if (ret)
+		return ret;
+
+	parent_rate = clk_get_rate(&parent);
+	if (IS_ERR_VALUE(parent_rate))
+		return parent_rate;
+	if (!rate || rate > parent_rate)
+		return -EINVAL;
+
+	if (!cfg->pixel) {
+		if (rate != parent_rate)
+			return -EINVAL;
+		ret = dispcc_set_rcg(priv->base + cfg->cmd, cfg->src, 1, 0, 0);
+	} else {
+		rational_best_approximation(parent_rate, rate, MND_MASK, MND_MASK, &n, &m);
+		if (!m || !n || m >= n)
+			return -EINVAL;
+		ret = dispcc_set_rcg(priv->base + cfg->cmd, cfg->src, 1, m, n);
+		rate = DIV_ROUND_CLOSEST_ULL((u64)parent_rate * m, n);
+	}
+
+	return ret ? ret : rate;
 }
 
 /* Keep shared roots running across the switch regardless of branch votes. */

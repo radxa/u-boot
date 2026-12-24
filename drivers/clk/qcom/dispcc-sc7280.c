@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * SC7280 display clocks. Based on the Linux SC7280 DISPCC driver.
- * The PHY supplies byte and pixel clocks at the final rates.
+ * The DSI PHY supplies byte and pixel clocks at the final rates.
  */
 
 #include <clk-uclass.h>
@@ -10,6 +10,9 @@
 
 #include "dispcc.h"
 
+#define XO_RATE			19200000
+#define MDP_RATE		200000000
+
 #define MDSS_GDSCR		0x1004
 #define MDSS_PCLK0_CMD_RCGR	0x1078
 #define MDSS_MDP_CMD_RCGR	0x1090
@@ -17,6 +20,7 @@
 #define MDSS_BYTE0_CMD_RCGR	0x10d8
 #define MDSS_BYTE0_DIV		0x10f0
 #define MDSS_ESC0_CMD_RCGR	0x10f4
+#define MDSS_DP_AUX_CMD_RCGR	0x1158
 #define MDSS_AHB_CMD_RCGR	0x1170
 #define DISP_CC_XO_CBCR		0x5008
 #define SRC_DSI_PHY		1
@@ -26,6 +30,10 @@ static const struct gate_clk sc7280_gates[] = {
 	GATE_CLK_POLLED(DISP_CC_MDSS_AHB_CLK, 0x1050, BIT(0), 0x1050),
 	GATE_CLK_POLLED(DISP_CC_MDSS_BYTE0_CLK, 0x1030, BIT(0), 0x1030),
 	GATE_CLK_POLLED(DISP_CC_MDSS_BYTE0_INTF_CLK, 0x1034, BIT(0), 0x1034),
+	GATE_CLK_POLLED(DISP_CC_MDSS_DP_AUX_CLK, 0x104c, BIT(0), 0x104c),
+	GATE_CLK_POLLED(DISP_CC_MDSS_DP_LINK_CLK, 0x103c, BIT(0), 0x103c),
+	GATE_CLK_POLLED(DISP_CC_MDSS_DP_LINK_INTF_CLK, 0x1040, BIT(0), 0x1040),
+	GATE_CLK_POLLED(DISP_CC_MDSS_DP_PIXEL_CLK, 0x1048, BIT(0), 0x1048),
 	GATE_CLK_POLLED(DISP_CC_MDSS_ESC0_CLK, 0x1038, BIT(0), 0x1038),
 	GATE_CLK_POLLED(DISP_CC_MDSS_MDP_CLK, 0x1014, BIT(0), 0x1014),
 	GATE_CLK_POLLED(DISP_CC_MDSS_MDP_LUT_CLK, 0x1024, BIT(0), 0x1024),
@@ -36,6 +44,41 @@ static const struct gate_clk sc7280_gates[] = {
 struct sc7280_dispcc {
 	unsigned int users[ARRAY_SIZE(sc7280_gates)];
 };
+
+/* DISPCC inputs 4 and 5 are the DP link and divided VCO clocks. */
+static const struct dispcc_dp_clk dp_link = {
+	.cmd = 0x110c,
+	.src = 1,
+	.parent = 4,
+};
+
+static const struct dispcc_dp_clk dp_pixel = {
+	.cmd = 0x1140,
+	.src = 2,
+	.parent = 5,
+	.pixel = true,
+};
+
+static ulong sc7280_dispcc_set_rate(struct clk *clk, ulong rate)
+{
+	switch (clk->id) {
+	/* Fixed roots are programmed when their branches are enabled. */
+	case DISP_CC_MDSS_AHB_CLK:
+	case DISP_CC_MDSS_VSYNC_CLK:
+	case DISP_CC_MDSS_DP_AUX_CLK:
+	case DISP_CC_MDSS_ESC0_CLK:
+		return rate == XO_RATE ? rate : -EINVAL;
+	case DISP_CC_MDSS_MDP_CLK:
+	case DISP_CC_MDSS_MDP_LUT_CLK:
+		return rate == MDP_RATE ? rate : -EINVAL;
+	case DISP_CC_MDSS_DP_LINK_CLK:
+		return dispcc_set_dp_rate(clk, rate, &dp_link);
+	case DISP_CC_MDSS_DP_PIXEL_CLK:
+		return dispcc_set_dp_rate(clk, rate, &dp_pixel);
+	default:
+		return -ENOENT;
+	}
+}
 
 static int sc7280_configure_root(phys_addr_t base, ulong id, const unsigned int *users)
 {
@@ -48,6 +91,8 @@ static int sc7280_configure_root(phys_addr_t base, ulong id, const unsigned int 
 			return 0;
 		/* GPLL0 / 3 gives 200 MHz without reprogramming a shared PLL. */
 		return dispcc_set_shared_rcg(base + MDSS_MDP_CMD_RCGR, SRC_GPLL0, 3);
+	case DISP_CC_MDSS_DP_AUX_CLK:
+		return dispcc_set_rcg(base + MDSS_DP_AUX_CMD_RCGR, SRC_XO, 1, 0, 0);
 	case DISP_CC_MDSS_VSYNC_CLK:
 		return dispcc_set_rcg(base + MDSS_VSYNC_CMD_RCGR, SRC_XO, 1, 0, 0);
 	case DISP_CC_MDSS_ESC0_CLK:
@@ -115,6 +160,7 @@ static const struct msm_clk_data sc7280_dispcc_data = {
 	.num_resets = ARRAY_SIZE(sc7280_resets),
 	.power_domains = sc7280_domains,
 	.num_power_domains = ARRAY_SIZE(sc7280_domains),
+	.set_rate = sc7280_dispcc_set_rate,
 	.enable = sc7280_dispcc_enable,
 	.disable = sc7280_dispcc_disable,
 };

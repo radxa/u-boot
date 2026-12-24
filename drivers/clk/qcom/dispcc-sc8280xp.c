@@ -8,7 +8,6 @@
  */
 
 #include <clk-uclass.h>
-#include <div64.h>
 #include <dm.h>
 #include <power-domain.h>
 #include <asm/io.h>
@@ -16,7 +15,6 @@
 #include <linux/bitfield.h>
 #include <linux/err.h>
 #include <linux/iopoll.h>
-#include <linux/rational.h>
 
 #include "dispcc.h"
 
@@ -115,41 +113,18 @@ static int dispcc_enable_pll1(phys_addr_t base)
 	return 0;
 }
 
-static ulong dispcc_set_dp_rate(struct clk *clk, ulong rate)
-{
-	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
-	bool link = clk->id == DISP_CC_MDSS_DPTX2_LINK_CLK;
-	ulong parent_rate, m, n;
-	struct clk parent;
-	int ret;
+static const struct dispcc_dp_clk dp2_link = {
+	.cmd = MDSS_DPTX2_LINK_CMD_RCGR,
+	.src = SRC_DP2_PHY_LINK,
+	.parent = DT_DP2_PHY_LINK,
+};
 
-	/* The PHY provides both clocks once the link PLL has locked. */
-	ret = clk_get_by_index(clk->dev, link ? DT_DP2_PHY_LINK : DT_DP2_PHY_VCO_DIV, &parent);
-	if (ret)
-		return ret;
-
-	parent_rate = clk_get_rate(&parent);
-	if (IS_ERR_VALUE(parent_rate))
-		return parent_rate;
-	if (!rate || rate > parent_rate)
-		return -EINVAL;
-
-	if (link) {
-		if (rate != parent_rate)
-			return -EINVAL;
-		ret = dispcc_set_rcg(priv->base + MDSS_DPTX2_LINK_CMD_RCGR,
-				     SRC_DP2_PHY_LINK, 1, 0, 0);
-	} else {
-		rational_best_approximation(parent_rate, rate, MND_MASK, MND_MASK, &n, &m);
-		if (!m || !n || m >= n)
-			return -EINVAL;
-		ret = dispcc_set_rcg(priv->base + MDSS_DPTX2_PIXEL0_CMD_RCGR,
-				     SRC_DP2_PHY_VCO_DIV, 1, m, n);
-		rate = DIV_ROUND_CLOSEST_ULL((u64)parent_rate * m, n);
-	}
-
-	return ret ? ret : rate;
-}
+static const struct dispcc_dp_clk dp2_pixel = {
+	.cmd = MDSS_DPTX2_PIXEL0_CMD_RCGR,
+	.src = SRC_DP2_PHY_VCO_DIV,
+	.parent = DT_DP2_PHY_VCO_DIV,
+	.pixel = true,
+};
 
 static ulong dispcc_set_rate(struct clk *clk, ulong rate)
 {
@@ -162,8 +137,9 @@ static ulong dispcc_set_rate(struct clk *clk, ulong rate)
 	case DISP_CC_MDSS_MDP_LUT_CLK:
 		return rate == MDP_RATE ? rate : -EINVAL;
 	case DISP_CC_MDSS_DPTX2_LINK_CLK:
+		return dispcc_set_dp_rate(clk, rate, &dp2_link);
 	case DISP_CC_MDSS_DPTX2_PIXEL0_CLK:
-		return dispcc_set_dp_rate(clk, rate);
+		return dispcc_set_dp_rate(clk, rate, &dp2_pixel);
 	default:
 		return -ENOENT;
 	}

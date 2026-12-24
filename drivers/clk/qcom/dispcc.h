@@ -15,6 +15,14 @@
 #define SRC_XO		0
 #define MND_MASK	GENMASK(15, 0)
 
+struct dispcc_dp_clk {
+	u16 cmd;
+	u8 src;
+	u8 parent;
+	bool pixel;
+};
+
+ulong dispcc_set_dp_rate(struct clk *clk, ulong rate, const struct dispcc_dp_clk *cfg);
 int dispcc_set_rcg(phys_addr_t cmd, u32 src, u32 div, u32 m, u32 n);
 int dispcc_set_shared_rcg(phys_addr_t cmd, u32 src, u32 div);
 void dispcc_init_gdsc(void __iomem *gdsc);

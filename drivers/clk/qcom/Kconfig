@@ -206,6 +206,7 @@ config CLK_QCOM_SC8280XP
 
 config CLK_QCOM_DISPCC
 	bool
+	select LIB_RATIONAL
 
 config CLK_QCOM_DISPCC_SC7280
 	bool "Qualcomm SC7280 display clock controller"
@@ -213,13 +214,12 @@ config CLK_QCOM_DISPCC_SC7280
 	select CLK_QCOM_DISPCC
 	help
 	  Provide the clocks, reset and power domain for the SC7280
-	  display processor and its DSI output.
+	  display processor and its DSI and DisplayPort outputs.
 
 config CLK_QCOM_DISPCC_SC8280XP
 	bool "Qualcomm SC8280XP display clock controller"
 	depends on CLK_QCOM_SC8280XP && POWER_DOMAIN
 	select CLK_QCOM_DISPCC
-	select LIB_RATIONAL
 	select QCOM_RPMH_POWER_DOMAIN
 	help
 	  Enable the display clocks, resets and power domain for the
