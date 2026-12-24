@@ -10,6 +10,17 @@ config VIDEO_QCOM
 	  Provide a boot console using a single linear RGB plane on the
 	  primary display subsystem. Enable an output driver too.
 
+config VIDEO_QCOM_DSI
+	bool "Qualcomm 6G DSI video output"
+	depends on VIDEO_QCOM && CLK_QCOM_SC7280 && INTERCONNECT_QCOM_SC7280
+	depends on PHY && DM_REGULATOR && PANEL && VIDEO_MIPI_DSI
+	select CLK_QCOM_DISPCC_SC7280
+	select DM_REGULATOR_QCOM_REFGEN
+	select PHY_QCOM_DSI_7NM
+	help
+	  Drive one four-lane DSI panel in RGB888 burst video mode with
+	  a 7 nm D-PHY.
+
 config VIDEO_QCOM_DP
 	bool "Qualcomm standalone DisplayPort transmitter"
 	depends on VIDEO_QCOM && PHY && DM_REGULATOR && VIDEO_BRIDGE
