@@ -11,7 +11,7 @@ config PHY_QCOM_DP
 	depends on PHY && ARCH_SNAPDRAGON && CLK && DM_REGULATOR
 	help
 	  Support the standalone DisplayPort PHY and its link and pixel
-	  clock outputs on SC8280XP. This supports RBR and HBR operation
+	  clock outputs on SC8280XP. This supports RBR through HBR3
 	  on one, two or four lanes.
 
 config PHY_QCOM_DSI_7NM

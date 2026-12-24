@@ -20,7 +20,7 @@
 #include <linux/iopoll.h>
 #include <power/regulator.h>
 
-#include "phy-qcom-qmp-qserdes-com-v4.h"
+#include "phy-qcom-dp-pll.h"
 
 #define DP_PHY_CFG			0x010
 #define DP_PHY_CFG_1			0x014
@@ -64,7 +64,7 @@ struct qcom_dp_phy {
 	struct clk_bulk clks;
 	struct udevice *supplies[2];
 	bool enabled[2];
-	unsigned int link_rate;
+	const struct qcom_dp_pll *cfg;
 	unsigned int lanes;
 	bool ssc;
 	bool powered;
@@ -143,18 +143,29 @@ err_supplies:
 static int qcom_dp_phy_set_voltages(struct qcom_dp_phy *dp,
 				    const struct phy_configure_opts_dp *opts)
 {
-	static const u8 swing[4][4] = {
+	static const u8 swing[][4][4] = { {
 		{ 0x07, 0x0f, 0x16, 0x1f },
 		{ 0x11, 0x1e, 0x1f },
 		{ 0x16, 0x1f },
 		{ 0x1f },
-	};
-	static const u8 emphasis[4][4] = {
+	}, {
+		{ 0x02, 0x12, 0x16, 0x1a },
+		{ 0x09, 0x19, 0x1f },
+		{ 0x10, 0x1f },
+		{ 0x1f },
+	} };
+	static const u8 emphasis[][4][4] = { {
 		{ 0x00, 0x0e, 0x15, 0x1a },
 		{ 0x00, 0x0e, 0x15 },
 		{ 0x00, 0x0e },
 		{ 0x04 },
-	};
+	}, {
+		{ 0x00, 0x0c, 0x15, 0x1b },
+		{ 0x02, 0x0e, 0x16 },
+		{ 0x02, 0x11 },
+		{ 0x04 },
+	} };
+	bool high = dp->cfg->rate >= 5400;
 	unsigned int voltage = 0, pre = 0;
 	int i;
 
@@ -169,8 +180,8 @@ static int qcom_dp_phy_set_voltages(struct qcom_dp_phy *dp,
 
 	for (i = 0; i < ARRAY_SIZE(dp->tx); i++) {
 		writel(0, dp->tx[i] + TX_LDO_CONFIG);
-		writel(swing[voltage][pre], dp->tx[i] + TX_DRV_LVL);
-		writel(emphasis[voltage][pre], dp->tx[i] + TX_EMP_POST1_LVL);
+		writel(swing[high][voltage][pre], dp->tx[i] + TX_DRV_LVL);
+		writel(emphasis[high][voltage][pre], dp->tx[i] + TX_EMP_POST1_LVL);
 	}
 
 	return 0;
@@ -178,6 +189,7 @@ static int qcom_dp_phy_set_voltages(struct qcom_dp_phy *dp,
 
 static int qcom_dp_phy_configure(struct phy *phy, void *params)
 {
+	const struct qcom_dp_pll *cfg;
 	const struct phy_configure_opts_dp *opts = params;
 	struct qcom_dp_phy *dp = dev_get_priv(phy->dev);
 
@@ -190,12 +202,13 @@ static int qcom_dp_phy_configure(struct phy *phy, void *params)
 
 	if (dp->powered)
 		return -EBUSY;
-	if (opts->link_rate != 1620 && opts->link_rate != 2700)
+	cfg = qcom_dp_pll_find(opts->link_rate);
+	if (!cfg)
 		return -EINVAL;
 	if (opts->lanes != 1 && opts->lanes != 2 && opts->lanes != 4)
 		return -EINVAL;
 
-	dp->link_rate = opts->link_rate;
+	dp->cfg = cfg;
 	dp->lanes = opts->lanes;
 	dp->ssc = opts->ssc;
 
@@ -205,7 +218,6 @@ static int qcom_dp_phy_configure(struct phy *phy, void *params)
 static void qcom_dp_phy_configure_pll(struct qcom_dp_phy *dp)
 {
 	void __iomem *pll = dp->pll;
-	bool rbr = dp->link_rate == 1620;
 
 	writel(dp->ssc, pll + QSERDES_V4_COM_SSC_EN_CENTER);
 	if (dp->ssc) {
@@ -222,22 +234,17 @@ static void qcom_dp_phy_configure_pll(struct qcom_dp_phy *dp)
 	writel(0x0c, pll + QSERDES_V4_COM_CLK_ENABLE1);
 	writel(0x06, pll + QSERDES_V4_COM_SYSCLK_BUF_ENABLE);
 	writel(0x30, pll + QSERDES_V4_COM_CLK_SELECT);
-	writel(rbr ? 0x05 : 0x03, pll + QSERDES_V4_COM_HSCLK_SEL);
+	qcom_dp_pll_program(pll, dp->cfg);
 	writel(0x0f, pll + QSERDES_V4_COM_PLL_IVCO);
 	writel(0x08, pll + QSERDES_V4_COM_LOCK_CMP_EN);
 	writel(0x36, pll + QSERDES_V4_COM_PLL_CCTRL_MODE0);
 	writel(0x16, pll + QSERDES_V4_COM_PLL_RCTRL_MODE0);
 	writel(0x06, pll + QSERDES_V4_COM_CP_CTRL_MODE0);
-	writel(0x69, pll + QSERDES_V4_COM_DEC_START_MODE0);
 	writel(0x00, pll + QSERDES_V4_COM_DIV_FRAC_START1_MODE0);
-	writel(0x80, pll + QSERDES_V4_COM_DIV_FRAC_START2_MODE0);
-	writel(0x07, pll + QSERDES_V4_COM_DIV_FRAC_START3_MODE0);
 	writel(0x02, pll + QSERDES_V4_COM_CMN_CONFIG);
 	writel(0x3f, pll + QSERDES_V4_COM_INTEGLOOP_GAIN0_MODE0);
 	writel(0x00, pll + QSERDES_V4_COM_INTEGLOOP_GAIN1_MODE0);
 	writel(0x00, pll + QSERDES_V4_COM_VCO_TUNE_MAP);
-	writel(rbr ? 0x6f : 0x0f, pll + QSERDES_V4_COM_LOCK_CMP1_MODE0);
-	writel(rbr ? 0x08 : 0x0e, pll + QSERDES_V4_COM_LOCK_CMP2_MODE0);
 
 	writel(0x0a, pll + QSERDES_V4_COM_BG_TIMER);
 	writel(0x14, pll + QSERDES_V4_COM_CORECLK_DIV_MODE0);
@@ -312,8 +319,7 @@ static int qcom_dp_phy_power_on(struct phy *phy)
 	for (i = 0; i < ARRAY_SIZE(dp->tx); i++)
 		qcom_dp_phy_init_tx(dp->tx[i]);
 
-	/* Both RBR and HBR use the divide-by-two pixel clock parent. */
-	writel(0x01, dp->base + DP_PHY_VCO_DIV);
+	writel(dp->cfg->vco_div, dp->base + DP_PHY_VCO_DIV);
 	writel(0x01, dp->base + DP_PHY_CFG);
 	writel(0x05, dp->base + DP_PHY_CFG);
 	writel(0x01, dp->base + DP_PHY_CFG);
@@ -381,9 +387,9 @@ static ulong qcom_dp_phy_clk_get_rate(struct clk *clk)
 
 	switch (clk->id) {
 	case 0: /* Link clock */
-		return dp->link_rate * 100000UL;
+		return dp->cfg->rate * 100000UL;
 	case 1: /* VCO divided clock */
-		return dp->link_rate * 500000UL;
+		return qcom_dp_vco_rate(dp->cfg);
 	default:
 		return -EINVAL;
 	}
