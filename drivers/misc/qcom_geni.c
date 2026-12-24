@@ -464,8 +464,6 @@ int qcom_geni_load_firmware(phys_addr_t qup_base,
 		}
 	}
 
-	dev_info(dev, "Loading QUP firmware...\n");
-
 	return load_se_firmware(&rsc, hdr);
 }
 
@@ -571,17 +569,22 @@ static void probe_children_load_firmware(struct udevice *dev)
 		if (geni_se_protocol(res.start) != GENI_SE_INVALID_PROTO)
 			continue;
 
-		ret = 0;
-		/* Find the device for this ofnode, or bind it */
-		if (device_find_global_by_ofnode(child, &child_dev))
+		if (device_find_global_by_ofnode(child, &child_dev)) {
 			ret = lists_bind_fdt(dev, child, &child_dev, NULL, false);
-		if (ret) {
-			/* Skip nodes that don't have drivers */
-			debug("Failed to probe child %s: %d\n", ofnode_get_name(child), ret);
-			continue;
+			if (ret) {
+				dev_warn(dev, "Cannot bind %s: %d\n",
+					 ofnode_get_name(child), ret);
+				continue;
+			}
+
+			/* lists_bind_fdt() also succeeds if no driver matches. */
+			if (!child_dev)
+				continue;
 		}
-		debug("Probing child %s for fw loading\n", child_dev->name);
-		device_probe(child_dev);
+
+		ret = device_probe(child_dev);
+		if (ret)
+			dev_warn(child_dev, "GENI probe failed: %d\n", ret);
 	}
 }
 
