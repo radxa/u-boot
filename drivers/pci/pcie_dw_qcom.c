@@ -10,7 +10,6 @@
 #include <power-domain.h>
 #include <reset.h>
 #include <syscon.h>
-#include <malloc.h>
 #include <power/regulator.h>
 #include <asm/io.h>
 #include <asm-generic/gpio.h>
@@ -39,7 +38,7 @@ struct qcom_pcie {
 	struct clk_bulk clks;
 	struct gpio_desc rst_gpio;
 	struct udevice *pwrseq;
-	struct qcom_pcie_ops *ops;
+	const struct qcom_pcie_ops *ops;
 	struct udevice *vregs[NUM_SUPPLIES];
 };
 
@@ -62,6 +61,7 @@ struct qcom_pcie {
 #define PARF_SLV_ADDR_SPACE_SIZE		0x358
 #define PARF_DEVICE_TYPE			0x1000
 #define PARF_BDF_TO_SID_TABLE_N			0x2000
+#define PARF_BDF_TO_SID_CFG			0x2c00
 
 /* ELBI registers */
 #define ELBI_SYS_CTRL				0x04
@@ -130,6 +130,9 @@ struct qcom_pcie {
 /* PARF_DEVICE_TYPE register fields */
 #define DEVICE_TYPE_RC				0x4
 
+/* PARF_BDF_TO_SID_CFG register fields */
+#define BDF_TO_SID_BYPASS			BIT(0)
+
 /* ELBI_SYS_CTRL register fields */
 #define ELBI_SYS_CTRL_LT_ENABLE			BIT(0)
 
@@ -162,9 +165,7 @@ struct qcom_pcie {
 #define LINK_WAIT_MAX_RETRIES			10
 #define LINK_WAIT_USLEEP			100000
 
-#define QCOM_PCIE_CRC8_POLYNOMIAL		(BIT(2) | BIT(1) | BIT(0))
-
-#define CRC8_TABLE_SIZE				256
+#define BDF_TO_SID_ENTRIES			256
 
 static bool qcom_pcie_wait_link_up(struct qcom_pcie *priv)
 {
@@ -215,65 +216,59 @@ static void qcom_pcie_clear_hpc(struct qcom_pcie *priv)
 
 static int qcom_pcie_config_sid_1_9_0(struct qcom_pcie *priv)
 {
-	/* iommu map structure */
-	struct {
-		u32 bdf;
-		u32 phandle;
-		u32 smmu_sid;
-		u32 smmu_sid_len;
-	} *map;
-	void *bdf_to_sid_base = priv->parf + PARF_BDF_TO_SID_TABLE_N;
-	int i, nr_map, size = 0;
-	u32 smmu_sid_base;
+	void __iomem *base = priv->parf + PARF_BDF_TO_SID_TABLE_N;
+	u32 table[BDF_TO_SID_ENTRIES] = {};
+	const __be32 *map;
+	int i, cells, stride;
+	u32 sid_base;
 
-	dev_read_prop(priv->dw.dev, "iommu-map", &size);
-	if (!size)
-		return 0;
+	cells = pci_get_iommu_map(priv->dw.dev, &map, &stride);
+	if (cells <= 0)
+		return cells;
+	if (cells / stride > BDF_TO_SID_ENTRIES || stride > 5)
+		return -EINVAL;
 
-	map = malloc(size);
-	if (!map)
-		return -ENOMEM;
-
-	dev_read_u32_array(priv->dw.dev, "iommu-map", (u32 *)map, size / sizeof(u32));
-
-	nr_map = size / (sizeof(*map));
-
-	/* Registers need to be zero out first */
-	memset_io(bdf_to_sid_base, 0, CRC8_TABLE_SIZE * sizeof(u32));
-
-	/* Extract the SMMU SID base from the first entry of iommu-map */
-	smmu_sid_base = map[0].smmu_sid;
-
-	/* Look for an available entry to hold the mapping */
-	for (i = 0; i < nr_map; i++) {
-		__be16 bdf_be = cpu_to_be16(map[i].bdf);
-		u32 val;
+	sid_base = be32_to_cpu(map[2]);
+	for (i = 0; i < cells; i += stride) {
+		u32 bdf = be32_to_cpu(map[i]);
+		u32 sid = be32_to_cpu(map[i + 2]) - sid_base;
+		__be16 bdf_be = cpu_to_be16(bdf);
+		int tries = 0;
 		u8 hash;
 
-		hash = crc8(QCOM_PCIE_CRC8_POLYNOMIAL, (u8 *)&bdf_be, sizeof(bdf_be));
+		/* Each PARF entry maps one requester to an eight-bit SID offset. */
+		if (map[i + 1] != map[1] || be32_to_cpu(map[i + stride - 1]) != 1 ||
+		    bdf > 0xffff || sid > 0xff)
+			return -EINVAL;
 
-		val = readl(bdf_to_sid_base + hash * sizeof(u32));
+		/* PARF hashes the big-endian BDF with CRC-8 (poly 0x07, seed 0). */
+		hash = crc8(0, (const u8 *)&bdf_be, sizeof(bdf_be));
+		while (table[hash]) {
+			u8 prev = hash;
 
-		/* If the register is already populated, look for next available entry */
-		while (val) {
-			u8 current_hash = hash++;
-			u8 next_mask = 0xff;
+			/* NEXT == 0 terminates the chain. */
+			hash = hash == 0xff ? 1 : hash + 1;
+			if (++tries == BDF_TO_SID_ENTRIES)
+				return -ENOSPC;
 
-			/* If NEXT field is NULL then update it with next hash */
-			if (!(val & next_mask)) {
-				val |= (u32)hash;
-				writel(val, bdf_to_sid_base + current_hash * sizeof(u32));
-			}
-
-			val = readl(bdf_to_sid_base + hash * sizeof(u32));
+			if (!(table[prev] & 0xff))
+				table[prev] |= hash;
 		}
 
 		/* BDF [31:16] | SID [15:8] | NEXT [7:0] */
-		val = map[i].bdf << 16 | (map[i].smmu_sid - smmu_sid_base) << 8 | 0;
-		writel(val, bdf_to_sid_base + hash * sizeof(u32));
+		table[hash] = bdf << 16 | sid << 8;
 	}
 
-	free(map);
+	clrbits_le32(priv->parf + PARF_BDF_TO_SID_CFG, BDF_TO_SID_BYPASS);
+	for (i = 0; i < ARRAY_SIZE(table); i++)
+		writel(table[i], base + i * sizeof(u32));
+
+	for (i = 0; i < ARRAY_SIZE(table); i++) {
+		if (readl(base + i * sizeof(u32)) != table[i]) {
+			dev_err(priv->dw.dev, "failed to program SID entry %d\n", i);
+			return -EIO;
+		}
+	}
 
 	return 0;
 }
@@ -576,6 +571,7 @@ static int qcom_pcie_probe(struct udevice *dev)
 
 	priv->dw.first_busno = dev_seq(dev);
 	priv->dw.dev = dev;
+	priv->ops = (const void *)dev_get_driver_data(dev);
 
 	ret = qcom_pcie_parse_dt(dev);
 	if (ret)
