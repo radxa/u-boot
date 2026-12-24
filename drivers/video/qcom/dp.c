@@ -7,12 +7,12 @@
 #include <time.h>
 #include <video_bridge.h>
 #include <dm/device_compat.h>
-#include <dm/ofnode_graph.h>
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/io.h>
 #include "../logicore_dp_dpcd.h"
 #include "dp.h"
+#include "mdss.h"
 
 #define DP_SW_RESET		0x010
 #define DP_PHY_CTRL		0x014
@@ -93,28 +93,13 @@ static int dp_probe(struct udevice *dev)
 	struct qcom_dp_plat *plat = dev_get_plat(dev);
 	struct qcom_dp *dp = dev_get_priv(dev);
 	struct udevice *bridge;
-	u32 lanes[DP_LANES];
-	ofnode node;
-	int i, ret;
+	int ret;
 
 	/* stdout and stderr can probe the same disconnected port in succession. */
 	if (plat->hpd_timeout && get_timer(plat->hpd_timeout) < 1000)
 		return -ENOTCONN;
 
-	node = ofnode_graph_get_endpoint_by_regs(dev_ofnode(dev), 1, -1);
-	if (!ofnode_valid(node) ||
-	    ofnode_read_size(node, "data-lanes") != sizeof(lanes) ||
-	    ofnode_read_u32_array(node, "data-lanes", lanes, DP_LANES))
-		return -EINVAL;
-	for (i = 0; i < DP_LANES; i++)
-		if (lanes[i] != i)
-			return -EOPNOTSUPP;
-
-	node = ofnode_graph_get_remote_node(dev_ofnode(dev), 1, -1);
-	if (!ofnode_valid(node))
-		return -ENODEV;
-
-	ret = uclass_get_device_by_ofnode(UCLASS_VIDEO_BRIDGE, node, &bridge);
+	ret = qcom_mdss_get_sink(dev, UCLASS_VIDEO_BRIDGE, DP_LANES, &bridge);
 	if (ret)
 		return ret;
 

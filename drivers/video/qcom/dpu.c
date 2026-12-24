@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Qualcomm DPU video-mode scanout.
- *
- * SC8280XP uses one unscaled pipe, DMA0 -> LM0 -> PP0 -> INTF6 (DP2).
  * Register layout and stream setup based on Linux drivers/gpu/drm/msm/disp/dpu1.
  */
 
-#include <dm.h>
 #include <fdtdec.h>
-#include <limits.h>
+#include <log.h>
 #include <asm/io.h>
-#include <dm/device_compat.h>
 #include <linux/bitfield.h>
 #include <linux/iopoll.h>
 
@@ -93,8 +89,6 @@
 #define INTF_DISPLAY_HCTL		0x03c
 #define INTF_ACTIVE_HCTL		0x040
 #define INTF_POLARITY_CTL		0x050
-#define INTF_HSYNC_LOW			BIT(0)
-#define INTF_VSYNC_LOW			BIT(1)
 #define INTF_CONFIG2			0x060
 #define INTF_DATABUS_WIDEN		BIT(0)
 #define INTF_DATA_HCTL_EN		BIT(4)
@@ -114,20 +108,7 @@
 #define INTF_STATUS			0x26c
 #define INTF_TIMING_ACTIVE		BIT(0)
 
-#define DPU_MAX_IMG_HEIGHT		0x3fff
 #define DPU_FRAME_TIMEOUT_US		50000
-
-const struct qcom_dpu_cfg sc8280xp_dpu = {
-	.ctl0 = 0x15000,
-	.dma0 = 0x24000,
-	.lm0 = 0x44000,
-	.intf_base = 0x3a000,
-	.intf = 6,
-	.max_linewidth = 5120,
-	.pp_done_irq = BIT(8),
-	.underrun_irq = BIT(16),
-	.vsync_irq = BIT(17),
-};
 
 static void dpu_setup_vbif(void __iomem *vbif)
 {
@@ -145,7 +126,8 @@ static void dpu_setup_vbif(void __iomem *vbif)
 	}
 }
 
-static void dpu_setup_dma(void __iomem *pipe, u32 fb, u32 width, u32 height)
+static void dpu_setup_dma(void __iomem *pipe, const struct dpu_cfg *cfg,
+			  u32 fb, u32 width, u32 height)
 {
 	u32 size = height << 16 | width;
 
@@ -166,11 +148,10 @@ static void dpu_setup_dma(void __iomem *pipe, u32 fb, u32 width, u32 height)
 	writel(size, pipe + SSPP_PIXEL_EXT_C3_REQ);
 	writel(SSPP_PIXEL_EXT_OVERRIDE, pipe + SSPP_SRC_OP_MODE);
 
-	/* Linear, real-time scanout from the SC8280XP performance table. */
-	writel(0xf, pipe + SSPP_DANGER_LUT);
-	writel(0xfe00, pipe + SSPP_SAFE_LUT);
-	writel(0, pipe + SSPP_CREQ_LUT_0);
-	writel(0, pipe + SSPP_CREQ_LUT_1);
+	writel(cfg->danger_lut, pipe + SSPP_DANGER_LUT);
+	writel(cfg->safe_lut, pipe + SSPP_SAFE_LUT);
+	writel(lower_32_bits(cfg->creq_lut), pipe + SSPP_CREQ_LUT_0);
+	writel(upper_32_bits(cfg->creq_lut), pipe + SSPP_CREQ_LUT_1);
 	writel(SSPP_DANGER_SAFE_EN, pipe + SSPP_QOS_CTRL);
 	writel(SSPP_CDP_ENABLE | SSPP_CDP_PRELOAD_64, pipe + SSPP_CDP_CTRL);
 }
@@ -184,43 +165,30 @@ static void dpu_setup_lm(void __iomem *lm, u32 width, u32 height)
 	writel(LM_BLEND0_ALPHA_OUT, lm + LM_OP_MODE);
 }
 
-static void dpu_setup_dp_timing(void __iomem *intf, const struct display_timing *t,
-				u32 htotal_pixels, u32 vtotal)
+static void dpu_setup_intf(void __iomem *intf, const struct dpu_timing *t)
 {
-	/* Two pixels per interface clock. The source and mixer use pixels. */
-	u32 htotal = htotal_pixels / 2;
-	u32 x = htotal - t->hactive.typ / 2, y = vtotal - t->vactive.typ;
-	u32 hctl = (htotal - 1) << 16 | x;
-	u32 vstart = y * htotal + x;
-	u32 vend = vtotal * htotal - 1;
-	u32 polarity = 0;
+	u32 active = INTF_ACTIVE_H_EN | INTF_ACTIVE_V_EN;
+	u32 config = INTF_DATA_HCTL_EN;
 
-	/*
-	 * DP expects the active region at the bottom right of the frame.
-	 * Vertical positions are in pixel clocks, starting at the first
-	 * active pixel. The transmitter uses the original porch lengths.
-	 */
-	writel(htotal << 16 | (t->hsync_len.typ / 2), intf + INTF_HSYNC_CTL);
-	writel(vtotal * htotal, intf + INTF_VSYNC_PERIOD_F0);
-	writel(t->vsync_len.typ * htotal, intf + INTF_VSYNC_PULSE_WIDTH_F0);
-	writel(hctl, intf + INTF_DISPLAY_HCTL);
-	writel(hctl, intf + INTF_ACTIVE_HCTL);
-	writel(vstart, intf + INTF_DISPLAY_V_START_F0);
-	writel(vend, intf + INTF_DISPLAY_V_END_F0);
-	writel(vstart, intf + INTF_ACTIVE_V_START_F0);
-	writel(vstart + t->vactive.typ * htotal - 1, intf + INTF_ACTIVE_V_END_F0);
+	writel(t->hsync_ctl, intf + INTF_HSYNC_CTL);
+	writel(t->vsync_period, intf + INTF_VSYNC_PERIOD_F0);
+	writel(t->vsync_pulse, intf + INTF_VSYNC_PULSE_WIDTH_F0);
+	writel(t->hctl, intf + INTF_DISPLAY_HCTL);
+	writel(t->vstart, intf + INTF_DISPLAY_V_START_F0);
+	writel(t->vend, intf + INTF_DISPLAY_V_END_F0);
+	if (t->wide) {
+		writel(t->hctl, intf + INTF_ACTIVE_HCTL);
+		writel(t->vstart, intf + INTF_ACTIVE_V_START_F0);
+		writel(t->active_vend, intf + INTF_ACTIVE_V_END_F0);
+		config |= INTF_DATABUS_WIDEN;
+	}
 
-	if (t->flags & DISPLAY_FLAGS_HSYNC_LOW)
-		polarity |= INTF_HSYNC_LOW;
-	if (t->flags & DISPLAY_FLAGS_VSYNC_LOW)
-		polarity |= INTF_VSYNC_LOW;
-
-	writel(polarity, intf + INTF_POLARITY_CTL);
-	writel(INTF_PANEL_RGB888, intf + INTF_PANEL_FORMAT);
-	setbits_le32(intf + INTF_CONFIG, INTF_ACTIVE_H_EN | INTF_ACTIVE_V_EN);
-	writel(INTF_DATABUS_WIDEN | INTF_DATA_HCTL_EN, intf + INTF_CONFIG2);
-	writel(hctl, intf + INTF_DISPLAY_DATA_HCTL);
+	writel(t->polarity, intf + INTF_POLARITY_CTL);
+	clrsetbits_le32(intf + INTF_CONFIG, active, t->wide ? active : 0);
+	writel(config, intf + INTF_CONFIG2);
+	writel(t->hctl, intf + INTF_DISPLAY_DATA_HCTL);
 	writel(0, intf + INTF_ACTIVE_DATA_HCTL);
+	writel(INTF_PANEL_RGB888, intf + INTF_PANEL_FORMAT);
 	writel(3, intf + INTF_FRAME_LINE_COUNT_EN);
 	clrsetbits_le32(intf + INTF_MUX, INTF_MUX_SEL, INTF_MUX_PP0);
 }
@@ -236,10 +204,12 @@ static void dpu_flush(void __iomem *ctl, unsigned int intf)
 	writel(CTL_FLUSH_MASK, ctl + CTL_FLUSH);
 }
 
-static int dpu_wait_scanout(void __iomem *mdp, const struct qcom_dpu_cfg *cfg)
+static int dpu_wait_scanout(const struct qcom_dpu *dpu)
 {
-	void __iomem *intf = mdp + cfg->intf_base;
-	u32 done = cfg->pp_done_irq | cfg->vsync_irq;
+	const struct dpu_cfg *cfg = dpu->cfg;
+	void __iomem *mdp = dpu->mdp;
+	void __iomem *intf = mdp + dpu->intf->base;
+	u32 done = cfg->pp_done_irq | dpu->intf->vsync_irq;
 	u32 frame = readl(intf + INTF_FRAME_COUNT);
 	u32 val;
 	int ret;
@@ -251,35 +221,30 @@ static int dpu_wait_scanout(void __iomem *mdp, const struct qcom_dpu_cfg *cfg)
 		return ret;
 
 	/* The timing engine can keep counting while the pixel path is stalled. */
-	writel(done | cfg->underrun_irq, mdp + MDP_INTR_CLEAR);
+	writel(done | dpu->intf->underrun_irq, mdp + MDP_INTR_CLEAR);
 	ret = readl_poll_sleep_timeout(mdp + MDP_INTR_STATUS, val,
-				       (val & done) == done || (val & cfg->underrun_irq),
+				       (val & done) == done || (val & dpu->intf->underrun_irq),
 				       100, DPU_FRAME_TIMEOUT_US);
 	if (ret)
 		return ret;
-	if ((val & cfg->underrun_irq) ||
+	if ((val & dpu->intf->underrun_irq) ||
 	    (readl(mdp + cfg->ctl0 + CTL_FLUSH) & CTL_FLUSH_MASK))
 		return -EIO;
 
 	return 0;
 }
 
-int qcom_dpu_disable(struct udevice *dev)
+int qcom_dpu_disable(struct qcom_dpu *dpu)
 {
-	const struct qcom_dpu_cfg *cfg = (const void *)dev_get_driver_data(dev);
-	void __iomem *mdp = dev_read_addr_name_ptr(dev, "mdp");
-	void __iomem *intf, *ctl;
+	const struct dpu_cfg *cfg = dpu->cfg;
+	void __iomem *mdp = dpu->mdp;
+	void __iomem *intf = mdp + dpu->intf->base;
+	void __iomem *ctl = mdp + cfg->ctl0;
 	bool active;
 	u32 val;
 	int ret;
 
-	if (!mdp)
-		return -EINVAL;
-
-	intf = mdp + cfg->intf_base;
-	ctl = mdp + cfg->ctl0;
-
-	/* Leave DP clocked until the timing engine has drained the last frame. */
+	/* Leave the link clocked until the timing engine drains the last frame. */
 	active = readl(intf + INTF_STATUS) & INTF_TIMING_ACTIVE;
 	writel(INTF_INTR_DONE, intf + INTF_INTR_CLEAR);
 	writel(0, intf + INTF_TIMING_ENGINE_EN);
@@ -296,54 +261,37 @@ int qcom_dpu_disable(struct udevice *dev)
 	writel(0, ctl + CTL_INTF_ACTIVE);
 	writel(0, ctl + CTL_FETCH_PIPE_ACTIVE);
 	writel(0, ctl + CTL_LAYER0);
-	writel(cfg->pp_done_irq | cfg->vsync_irq | cfg->underrun_irq, mdp + MDP_INTR_CLEAR);
+	writel(cfg->pp_done_irq | dpu->intf->vsync_irq | dpu->intf->underrun_irq,
+	       mdp + MDP_INTR_CLEAR);
 
 	return 0;
 }
 
-int qcom_dpu_enable(struct udevice *dev, phys_addr_t fb,
-		    const struct display_timing *timing)
+int qcom_dpu_enable(struct qcom_dpu *dpu, phys_addr_t fb,
+		    const struct display_timing *timing, const struct dpu_timing *regs)
 {
-	const struct qcom_dpu_cfg *cfg = (const void *)dev_get_driver_data(dev);
-	void __iomem *vbif = dev_read_addr_name_ptr(dev, "vbif");
-	void __iomem *mdp = dev_read_addr_name_ptr(dev, "mdp");
+	const struct dpu_cfg *cfg = dpu->cfg;
+	void __iomem *mdp = dpu->mdp;
+	void __iomem *intf = mdp + dpu->intf->base;
 	u32 width = timing->hactive.typ, height = timing->vactive.typ;
-	void __iomem *intf;
-	u64 htotal, vtotal;
 	int ret;
 
-	if (!mdp || !vbif)
-		return -EINVAL;
-
-	htotal = (u64)width + timing->hsync_len.typ + timing->hback_porch.typ +
-		 timing->hfront_porch.typ;
-	vtotal = (u64)height + timing->vsync_len.typ + timing->vback_porch.typ +
-		 timing->vfront_porch.typ;
-	if (!width || width > cfg->max_linewidth || !height || height > DPU_MAX_IMG_HEIGHT ||
-	    !timing->pixelclock.typ || !timing->hsync_len.typ || !timing->vsync_len.typ ||
-	    ((width | htotal | timing->hsync_len.typ) & 1) ||
-	    htotal > U16_MAX || vtotal > U16_MAX || width * 4 > U16_MAX ||
-	    (timing->flags & (DISPLAY_FLAGS_INTERLACED | DISPLAY_FLAGS_DOUBLESCAN |
-			      DISPLAY_FLAGS_DOUBLECLK)))
-		return -EINVAL;
-
-	/* The source address is a 32-bit byte address, including the last row. */
+	/* The last byte read by the source pipe must fit in 32 bits. */
 	if (!IS_ALIGNED(fb, 4) || fb > U32_MAX - (width * height * 4 - 1))
 		return -ERANGE;
 
-	intf = mdp + cfg->intf_base;
-	dpu_setup_vbif(vbif);
-	dpu_setup_dma(mdp + cfg->dma0, fb, width, height);
+	dpu_setup_vbif(dpu->vbif);
+	dpu_setup_dma(mdp + cfg->dma0, cfg, fb, width, height);
 	dpu_setup_lm(mdp + cfg->lm0, width, height);
-	dpu_setup_dp_timing(intf, timing, htotal, vtotal);
-	dpu_flush(mdp + cfg->ctl0, cfg->intf);
+	dpu_setup_intf(intf, regs);
+	dpu_flush(mdp + cfg->ctl0, dpu->intf->id);
 	writel(1, intf + INTF_TIMING_ENGINE_EN);
 
-	ret = dpu_wait_scanout(mdp, cfg);
+	ret = dpu_wait_scanout(dpu);
 	if (ret)
-		dev_err(dev, "scanout failed (frame %u, intr %#x, flush %#x)\n",
-			readl(intf + INTF_FRAME_COUNT), readl(mdp + MDP_INTR_STATUS),
-			readl(mdp + cfg->ctl0 + CTL_FLUSH));
+		log_debug("INTF%u: frame %u, intr %#x, flush %#x\n", dpu->intf->id,
+			  readl(intf + INTF_FRAME_COUNT), readl(mdp + MDP_INTR_STATUS),
+			  readl(mdp + cfg->ctl0 + CTL_FLUSH));
 
 	return ret;
 }
