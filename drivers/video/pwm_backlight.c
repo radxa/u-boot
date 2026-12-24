@@ -93,7 +93,7 @@ static int build_interpolated_levels(const u32 *raw_levels, u32 count,
  * @cur_level: Current level for the backlight (index or value)
  * @default_level: Default level for the backlight (index or value)
  * @min_level: Minimum level of the backlight (full off)
- * @max_level: Maximum level of the backlight (full on)
+ * @max_level: Maximum PWM level in the brightness table
  * @enabled: true if backlight is enabled
  */
 struct pwm_backlight_priv {
@@ -310,6 +310,7 @@ static int pwm_backlight_of_to_plat(struct udevice *dev)
 
 	if (cell && count >= (num_steps ? 2 : 1)) {
 		u32 *raw_levels;
+		uint i;
 
 		raw_levels = malloc(len);
 		if (!raw_levels)
@@ -336,7 +337,15 @@ static int pwm_backlight_of_to_plat(struct udevice *dev)
 
 		if (index < priv->num_levels) {
 			priv->default_level = priv->levels[index];
-			priv->max_level = priv->levels[priv->num_levels - 1];
+			/* A brightness table may run from high duty to low. */
+			priv->max_level = 0;
+			for (i = 0; i < priv->num_levels; i++)
+				priv->max_level = max(priv->max_level, priv->levels[i]);
+			if (!priv->max_level) {
+				free(priv->levels);
+				priv->levels = NULL;
+				return -EINVAL;
+			}
 		} else {
 			/*
 			 * default-brightness-level is out of range for the
