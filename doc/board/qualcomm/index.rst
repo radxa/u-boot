@@ -11,6 +11,7 @@ Qualcomm
    dragonboard410c
    dragonwing
    rb3gen2
+   qcs6490-radxa
    rubikpi3
    sc8280xp
    iq8
