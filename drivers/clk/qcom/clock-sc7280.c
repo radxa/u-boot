@@ -46,7 +46,7 @@ static const struct freq_tbl ftbl_gcc_usb30_sec_master_clk_src[] = {
 	{ }
 };
 
-static const struct freq_tbl ftbl_gcc_qupv3_wrap0_s2_clk_src[] = {
+static const struct freq_tbl ftbl_gcc_qupv3_se_clk_src[] = {
 	F(7372800, CFG_CLK_SRC_GPLL0_EVEN, 1, 384, 15625),
 	F(14745600, CFG_CLK_SRC_GPLL0_EVEN, 1, 768, 15625),
 	F(19200000, CFG_CLK_SRC_CXO, 1, 0, 0),
@@ -110,24 +110,22 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 {
 	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
 	const struct freq_tbl *freq;
+	uintptr_t cbcr;
 
 	if (clk->id < priv->data->num_clks)
 		debug("%s: %s, requested rate=%ld\n", __func__, priv->data->clks[clk->id].name, rate);
 
 	switch (clk->id) {
-	case GCC_QUPV3_WRAP0_S2_CLK: /* UART2 */
-		freq = qcom_find_freq(ftbl_gcc_qupv3_wrap0_s2_clk_src, rate);
-		clk_rcg_set_rate_mnd(priv->base, 0x17270,
-				     freq->pre_div, freq->m, freq->n, freq->src, 16);
-		return freq->freq;
-	case GCC_QUPV3_WRAP0_S5_CLK: /* UART5 */
-		freq = qcom_find_freq(ftbl_gcc_qupv3_wrap0_s2_clk_src, rate);
-		clk_rcg_set_rate_mnd(priv->base, 0x17600,
-				     freq->pre_div, freq->m, freq->n, freq->src, 16);
-		return freq->freq;
-	case GCC_QUPV3_WRAP0_S7_CLK: /* UART7 */
-		freq = qcom_find_freq(ftbl_gcc_qupv3_wrap0_s2_clk_src, rate);
-		clk_rcg_set_rate_mnd(priv->base, 0x17860,
+	case GCC_QUPV3_WRAP0_S0_CLK ... GCC_QUPV3_WRAP0_S7_CLK:
+	case GCC_QUPV3_WRAP1_S0_CLK ... GCC_QUPV3_WRAP1_S7_CLK:
+		/* The binding interleaves SE branches with their source IDs. */
+		cbcr = priv->data->clks[clk->id].cbcr_reg;
+		if (!cbcr)
+			return -ENOENT;
+
+		/* Each CMD_RCGR follows its SE branch register. */
+		freq = qcom_find_freq(ftbl_gcc_qupv3_se_clk_src, rate);
+		clk_rcg_set_rate_mnd(priv->base, cbcr + 4,
 				     freq->pre_div, freq->m, freq->n, freq->src, 16);
 		return freq->freq;
 	case GCC_USB30_PRIM_MASTER_CLK:
@@ -216,15 +214,26 @@ static const struct gate_clk sc7280_clks[] = {
 	GATE_CLK(GCC_AGGRE_NOC_PCIE_TBU_CLK, 0x52000, BIT(18)),
 	GATE_CLK(GCC_AGGRE_NOC_PCIE_1_AXI_CLK, 0x52000, BIT(11)),
 	GATE_CLK(GCC_AGGRE_NOC_PCIE_CENTER_SF_AXI_CLK, 0x52008, BIT(28)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S0_CLK, 0x52008, BIT(10)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S1_CLK, 0x52008, BIT(11)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S2_CLK, 0x52008, BIT(12)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S3_CLK, 0x52008, BIT(13)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S4_CLK, 0x52008, BIT(14)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S5_CLK, 0x52008, BIT(15)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S6_CLK, 0x52008, BIT(16)),
-	GATE_CLK(GCC_QUPV3_WRAP0_S7_CLK, 0x52008, BIT(17)),
-	GATE_CLK(GCC_QUPV3_WRAP1_S1_CLK, 0x52008, BIT(23)),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S0_CLK, 0x52008, BIT(10), 0x1700c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S1_CLK, 0x52008, BIT(11), 0x1713c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S2_CLK, 0x52008, BIT(12), 0x1726c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S3_CLK, 0x52008, BIT(13), 0x1739c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S4_CLK, 0x52008, BIT(14), 0x174cc),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S5_CLK, 0x52008, BIT(15), 0x175fc),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S6_CLK, 0x52008, BIT(16), 0x1772c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP0_S7_CLK, 0x52008, BIT(17), 0x1785c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP_0_M_AHB_CLK, 0x52008, BIT(6), 0x17004),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP_0_S_AHB_CLK, 0x52008, BIT(7), 0x17008),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S0_CLK, 0x52008, BIT(22), 0x1800c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S1_CLK, 0x52008, BIT(23), 0x1813c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S2_CLK, 0x52008, BIT(24), 0x1826c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S3_CLK, 0x52008, BIT(25), 0x1839c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S4_CLK, 0x52008, BIT(26), 0x184cc),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S5_CLK, 0x52008, BIT(27), 0x185fc),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S6_CLK, 0x52000, BIT(13), 0x1872c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP1_S7_CLK, 0x52000, BIT(14), 0x1885c),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP_1_M_AHB_CLK, 0x52008, BIT(20), 0x18004),
+	GATE_CLK_POLLED(GCC_QUPV3_WRAP_1_S_AHB_CLK, 0x52008, BIT(21), 0x18008),
 
 	GATE_CLK_POLLED(GCC_UFS_PHY_AXI_CLK, 0x77010, BIT(0), 0x77010),
 	GATE_CLK_POLLED(GCC_AGGRE_UFS_PHY_AXI_CLK, 0x770cc, BIT(0), 0x770cc),
@@ -241,6 +250,25 @@ static const struct gate_clk sc7280_clks[] = {
 	GATE_CLK_POLLED(GCC_SDCC1_AHB_CLK,  0x75004, BIT(0), 0x75004),
 	GATE_CLK_POLLED(GCC_SDCC1_APPS_CLK, 0x75008, BIT(0), 0x75008),
 };
+
+static int sc7280_enable_qup(const struct msm_clk_priv *priv, ulong id,
+			     unsigned int m_ahb, unsigned int s_ahb)
+{
+	int ret;
+
+	if (!priv->data->clks[id].cbcr_reg)
+		return -ENOENT;
+
+	ret = qcom_gate_clk_en(priv, m_ahb);
+	if (ret)
+		return ret;
+
+	ret = qcom_gate_clk_en(priv, s_ahb);
+	if (ret)
+		return ret;
+
+	return qcom_gate_clk_en(priv, id);
+}
 
 static int sc7280_enable(struct clk *clk)
 {
@@ -275,18 +303,12 @@ static int sc7280_enable(struct clk *clk)
 		clk_rcg_set_rate_mnd(priv->base, PCIE_1_AUX_CLK_CMD_RCGR, 1, 0, 0,
 				     CFG_CLK_SRC_CXO, 16);
 		break;
-	case GCC_QUPV3_WRAP0_S0_CLK:
-		clk_rcg_set_rate_mnd(priv->base, 0x17010, 1, 0, 0, CFG_CLK_SRC_CXO, 16);
-		break;
-	case GCC_QUPV3_WRAP0_S1_CLK:
-		clk_rcg_set_rate_mnd(priv->base, 0x17140, 1, 0, 0, CFG_CLK_SRC_CXO, 16);
-		break;
-	case GCC_QUPV3_WRAP0_S3_CLK:
-		clk_rcg_set_rate_mnd(priv->base, 0x173a0, 1, 0, 0, CFG_CLK_SRC_CXO, 16);
-		break;
-	case GCC_QUPV3_WRAP1_S1_CLK:
-		clk_rcg_set_rate_mnd(priv->base, 0x18140, 1, 0, 0, CFG_CLK_SRC_CXO, 16);
-		break;
+	case GCC_QUPV3_WRAP0_S0_CLK ... GCC_QUPV3_WRAP0_S7_CLK:
+		return sc7280_enable_qup(priv, clk->id, GCC_QUPV3_WRAP_0_M_AHB_CLK,
+					 GCC_QUPV3_WRAP_0_S_AHB_CLK);
+	case GCC_QUPV3_WRAP1_S0_CLK ... GCC_QUPV3_WRAP1_S7_CLK:
+		return sc7280_enable_qup(priv, clk->id, GCC_QUPV3_WRAP_1_M_AHB_CLK,
+					 GCC_QUPV3_WRAP_1_S_AHB_CLK);
 	}
 
 	return qcom_gate_clk_en(priv, clk->id);
