@@ -57,3 +57,56 @@ static int dm_test_qcom_dpu_timing(struct unit_test_state *uts)
 }
 
 DM_TEST(dm_test_qcom_dpu_timing, 0);
+
+static int dm_test_qcom_dpu_perf(struct unit_test_state *uts)
+{
+	struct dpu_cfg cfg = {
+		.max_mdp_rate = 600000000, .min_dram_ib = 800000,
+		.max_bw = 18200000, .clk_factor = 100, .bw_factor = 120, .num_mem = 2,
+	};
+	struct display_timing t = {
+		.pixelclock.typ = 594000000,
+		.hactive.typ = 3840, .hfront_porch.typ = 176,
+		.hsync_len.typ = 88, .hback_porch.typ = 296,
+		.vactive.typ = 2160, .vfront_porch.typ = 8,
+		.vsync_len.typ = 10, .vback_porch.typ = 72,
+	};
+	struct dpu_perf perf;
+
+	ut_assertok(dpu_calc_perf(&cfg, &t, &perf));
+	ut_asserteq(518400000, perf.core_hz);
+	ut_asserteq(1244160, perf.avg_kbps);
+	ut_asserteq(1244160, perf.peak_kbps);
+	cfg.max_mdp_rate = 500000000;
+	ut_asserteq(-ERANGE, dpu_calc_perf(&cfg, &t, &perf));
+	t.pixelclock.typ /= 2;
+	ut_assertok(dpu_calc_perf(&cfg, &t, &perf));
+	ut_asserteq(259200000, perf.core_hz);
+	ut_asserteq(622080, perf.avg_kbps);
+	ut_asserteq(800000, perf.peak_kbps);
+
+	/* SC7280 has one memory path and needs at least 24 prefill lines. */
+	cfg.num_mem = 1;
+	cfg.clk_factor = 105;
+	cfg.min_dram_ib = 1600000;
+	cfg.min_prefill_lines = 24;
+	t.pixelclock.typ = 148500000;
+	t.hactive.typ = 1920;
+	t.hfront_porch.typ = 88;
+	t.hsync_len.typ = 44;
+	t.hback_porch.typ = 148;
+	t.vactive.typ = 1080;
+	t.vfront_porch.typ = 2;
+	t.vsync_len.typ = 5;
+	t.vback_porch.typ = 5;
+	ut_assertok(dpu_calc_perf(&cfg, &t, &perf));
+	ut_asserteq(136080000, perf.core_hz);
+	ut_asserteq(1244160, perf.avg_kbps);
+	ut_asserteq(1600000, perf.peak_kbps);
+	cfg.max_bw = 1000000;
+	ut_asserteq(-ERANGE, dpu_calc_perf(&cfg, &t, &perf));
+
+	return 0;
+}
+
+DM_TEST(dm_test_qcom_dpu_perf, 0);

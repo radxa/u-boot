@@ -32,6 +32,13 @@ struct dpu_cfg {
 	u32 lm0;
 	u32 pp_done_irq;
 	u16 max_linewidth;
+	/* Clock in Hz, bandwidth in kB/s and inefficiency factors in percent. */
+	u32 max_mdp_rate;
+	u32 min_dram_ib;
+	u32 max_bw;
+	u8 min_prefill_lines;
+	u8 clk_factor;
+	u8 bw_factor;
 	u16 danger_lut;
 	u16 safe_lut;
 	u64 creq_lut;
@@ -52,6 +59,16 @@ struct dpu_timing {
 	u32 active_vend;
 	u32 polarity;
 };
+
+struct dpu_perf {
+	u32 core_hz;
+	u32 avg_kbps;
+	u32 peak_kbps;
+};
+
+u32 dpu_active_rate(const struct display_timing *t);
+int dpu_calc_perf(const struct dpu_cfg *cfg, const struct display_timing *t,
+		  struct dpu_perf *perf);
 
 struct qcom_dpu {
 	const struct dpu_cfg *cfg;

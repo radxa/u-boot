@@ -17,6 +17,7 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/sizes.h>
+#include <soc/qcom/rpmhpd.h>
 
 #include "dpu.h"
 #include "mdss.h"
@@ -31,10 +32,20 @@ static const char * const mem_paths[] = { "mdp0-mem", "mdp1-mem" };
 
 struct qcom_video {
 	struct qcom_dpu dpu;
+	struct clk core;
+	struct rpmhpd_vote vote;
+	struct qcom_video_limits limits;
 	struct clk_bulk clocks;
 	struct udevice *output;
 	struct icc_path *mem[ARRAY_SIZE(mem_paths)];
 };
+
+void qcom_mdss_get_limits(struct udevice *dev, struct qcom_video_limits *limits)
+{
+	struct qcom_video *priv = dev_get_priv(dev);
+
+	*limits = priv->limits;
+}
 
 /* Both hosts currently support only the native lane order. */
 int qcom_mdss_get_sink(struct udevice *dev, enum uclass_id id, unsigned int lanes,
@@ -164,15 +175,16 @@ static void qcom_video_release_bw(struct qcom_video *priv)
 {
 	int i;
 
-	for (i = 0; i < ARRAY_SIZE(priv->mem); i++)
+	for (i = 0; i < ARRAY_SIZE(priv->mem); i++) {
 		icc_put(priv->mem[i]);
+		priv->mem[i] = NULL;
+	}
 }
 
-static int qcom_video_request_bw(struct udevice *dev, u32 pixel_rate)
+static int qcom_video_request_bw(struct udevice *dev, const struct dpu_perf *perf)
 {
 	struct qcom_video *priv = dev_get_priv(dev);
 	unsigned int num_mem = priv->dpu.cfg->num_mem;
-	u32 bw = Bps_to_icc(pixel_rate * 4);
 	int i, ret;
 
 	if (!num_mem || num_mem > ARRAY_SIZE(mem_paths))
@@ -184,10 +196,57 @@ static int qcom_video_request_bw(struct udevice *dev, u32 pixel_rate)
 		if (IS_ERR_OR_NULL(priv->mem[i]))
 			return priv->mem[i] ? PTR_ERR(priv->mem[i]) : -ENOENT;
 
-		ret = icc_set_bw(priv->mem[i], bw / num_mem, max(bw, MBps_to_icc(400U)));
+		ret = icc_set_bw(priv->mem[i], perf->avg_kbps, perf->peak_kbps);
 		if (ret)
 			return ret;
 	}
+
+	return 0;
+}
+
+/* MDSS keeps a 200 MHz reference until its own clocks are released. */
+static int qcom_video_release_perf(struct qcom_video *priv)
+{
+	ulong rate;
+
+	if (priv->vote.domain) {
+		rate = clk_set_rate(&priv->core, 200000000);
+		if (IS_ERR_VALUE(rate))
+			return rate;
+	}
+	qcom_video_release_bw(priv);
+
+	return rpmhpd_put_opp(&priv->vote);
+}
+
+static int qcom_video_set_perf(struct udevice *dev, const struct display_timing *timing)
+{
+	struct qcom_video *priv = dev_get_priv(dev);
+	struct dpu_perf perf;
+	ulong rate;
+	u32 hz;
+	int ret;
+
+	ret = dpu_calc_perf(priv->dpu.cfg, timing, &perf);
+	if (ret)
+		return ret;
+
+	ret = qcom_video_request_bw(dev, &perf);
+	if (ret)
+		return ret;
+
+	ret = rpmhpd_get_opp(dev, &priv->vote, perf.core_hz, &hz);
+	if (ret)
+		return ret;
+
+	rate = clk_set_rate(&priv->core, hz);
+	if (IS_ERR_VALUE(rate))
+		return rate;
+	if (rate != hz)
+		return -ERANGE;
+
+	dev_dbg(dev, "MDP %u Hz, %u paths at %u/%u kB/s\n", hz,
+		priv->dpu.cfg->num_mem, perf.avg_kbps, perf.peak_kbps);
 
 	return 0;
 }
@@ -226,15 +285,75 @@ static int qcom_video_find_output(struct udevice *dev)
 	return -ENODEV;
 }
 
+static int qcom_video_prepare(struct udevice *dev, struct display_timing *t,
+			      struct dpu_timing *regs)
+{
+	struct video_uc_plat *plat = dev_get_uclass_plat(dev);
+	struct qcom_video *priv = dev_get_priv(dev);
+	struct qcom_dpu *dpu = &priv->dpu;
+	phys_addr_t base;
+	u32 pixels, active_rate;
+	int ret, err;
+
+	priv->limits.max_width = dpu->cfg->max_linewidth;
+	priv->limits.max_active_rate = (u64)dpu->cfg->max_mdp_rate * 100 / dpu->cfg->clk_factor;
+	priv->limits.max_pixels = 0;
+
+	/* Retry EDID modes only before starting the source pipe. */
+	for (;;) {
+		ret = display_read_timing(priv->output, t);
+		if (ret)
+			return ret;
+
+		ret = dpu_calc_timing(dpu->intf->type, t, regs);
+		if (ret)
+			return ret;
+
+		pixels = t->hactive.typ * t->vactive.typ;
+		active_rate = dpu_active_rate(t);
+		if (t->hactive.typ > priv->limits.max_width ||
+		    active_rate > priv->limits.max_active_rate ||
+		    (priv->limits.max_pixels && pixels > priv->limits.max_pixels))
+			return -ERANGE;
+
+		ret = qcom_video_set_perf(dev, t);
+		if (ret) {
+			/* A slower refresh may still fit at the same resolution. */
+			priv->limits.max_active_rate = active_rate - 1;
+		} else {
+			/* The source pipe takes a 32-bit address. */
+			base = SZ_4G;
+			plat->size = ALIGN(pixels * 4, SZ_4K);
+			ret = lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_4K, &base, plat->size,
+					    LMB_NOOVERWRITE);
+			if (!ret) {
+				plat->base = base;
+				return 0;
+			}
+			plat->size = 0;
+			priv->limits.max_pixels = pixels - 1;
+		}
+
+		err = qcom_video_release_perf(priv);
+		if (err)
+			return err;
+		if (dpu->intf->type != DPU_INTF_DP || pixels <= 1)
+			return ret;
+
+		dev_warn(dev, "Cannot prepare %ux%u: %d\n", t->hactive.typ, t->vactive.typ, ret);
+	}
+}
+
 static int qcom_video_probe(struct udevice *dev)
 {
 	struct video_uc_plat *plat = dev_get_uclass_plat(dev);
 	struct video_priv *video = dev_get_uclass_priv(dev);
+	struct display_plat *display;
 	struct qcom_video *priv = dev_get_priv(dev);
 	struct qcom_dpu *dpu = &priv->dpu;
 	struct display_timing timing;
 	struct dpu_timing regs;
-	phys_addr_t base = SZ_4G;
+	phys_addr_t base;
 	int ret;
 
 	dpu->cfg = (const void *)dev_get_driver_data(dev);
@@ -244,52 +363,45 @@ static int qcom_video_probe(struct udevice *dev)
 		return -EINVAL;
 
 	ret = qcom_video_find_output(dev);
-	if (ret)
+	if (ret) {
+		if (ret != -ENOTCONN && ret != -ENODEV)
+			dev_err(dev, "Display probe failed: %d\n", ret);
 		return ret;
-
-	ret = display_read_timing(priv->output, &timing);
-	if (ret)
-		goto remove_output;
-
-	/* Validate before sizing the framebuffer or programming the link. */
-	if (timing.hactive.typ > dpu->cfg->max_linewidth) {
-		ret = -ERANGE;
-		goto remove_output;
 	}
-	ret = dpu_calc_timing(dpu->intf->type, &timing, &regs);
+
+	display = dev_get_uclass_plat(priv->output);
+	display->src_dev = dev;
+	ret = clk_get_by_name(dev, "core", &priv->core);
 	if (ret)
 		goto remove_output;
 
-	ret = qcom_video_request_bw(dev, timing.pixelclock.typ);
+	ret = qcom_video_prepare(dev, &timing, &regs);
 	if (ret)
-		goto release_bw;
+		goto remove_output;
 
+	base = plat->base;
 	ret = mdss_enable_clocks(dev, &priv->clocks);
 	if (ret)
-		goto release_bw;
+		goto free_fb;
 
-	/* The source pipe takes a 32-bit address. U-Boot can be above 4 GiB. */
-	plat->size = ALIGN(timing.hactive.typ * timing.vactive.typ * 4, SZ_4K);
-	ret = lmb_alloc_mem(LMB_MEM_ALLOC_MAX, SZ_4K, &base, plat->size, LMB_NOOVERWRITE);
-	if (ret)
-		goto release_clocks;
-
-	plat->base = base;
 	memset((void *)base, 0, plat->size);
 	flush_dcache_range(base, base + plat->size);
 
 	ret = display_enable(priv->output, 24, &timing);
 	if (ret) {
 		dev_err(dev, "Cannot enable %s: %d\n", priv->output->name, ret);
-		goto free_fb;
+		goto release_clocks;
 	}
 
 	ret = qcom_dpu_enable(dpu, base, &timing, &regs);
 	if (ret) {
 		dev_err(dev, "scanout failed on %s: %d\n", priv->output->name, ret);
-		if (qcom_video_stop(dev))
-			goto release_clocks;
-		goto free_fb;
+		if (qcom_video_stop(dev)) {
+			/* DMA may still be active. Keep the framebuffer reserved. */
+			clk_release_bulk(&priv->clocks);
+			goto release_perf;
+		}
+		goto release_clocks;
 	}
 
 	video->xsize = timing.hactive.typ;
@@ -300,14 +412,14 @@ static int qcom_video_probe(struct udevice *dev)
 
 	return 0;
 
+release_clocks:
+	clk_release_bulk(&priv->clocks);
 free_fb:
 	lmb_free(base, plat->size, LMB_NOOVERWRITE);
-release_clocks:
+release_perf:
 	plat->base = 0;
 	plat->size = 0;
-	clk_release_bulk(&priv->clocks);
-release_bw:
-	qcom_video_release_bw(priv);
+	qcom_video_release_perf(priv);
 remove_output:
 	device_remove(priv->output, DM_REMOVE_NORMAL);
 
@@ -326,9 +438,8 @@ static int qcom_video_remove(struct udevice *dev)
 
 	device_remove(priv->output, DM_REMOVE_NORMAL);
 	clk_release_bulk(&priv->clocks);
-	qcom_video_release_bw(priv);
 
-	return 0;
+	return qcom_video_release_perf(priv);
 }
 
 U_BOOT_DRIVER(qcom_dpu) = {

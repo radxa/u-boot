@@ -3,6 +3,7 @@ config VIDEO_QCOM
 	depends on ARCH_SNAPDRAGON
 	depends on CLK_QCOM && INTERCONNECT_QCOM_RPMH
 	depends on POWER_DOMAIN && LMB
+	select QCOM_RPMH_POWER_DOMAIN
 	select DISPLAY
 	select VIDEO_BPP32
 	imply VIDEO_DAMAGE
