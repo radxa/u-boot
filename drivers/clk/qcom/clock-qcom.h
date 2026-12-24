@@ -55,21 +55,25 @@ struct freq_tbl {
 struct gate_clk {
 	uintptr_t reg;
 	u32 en_val;
+	u32 hwcg_mask;
 	uintptr_t cbcr_reg;
 	const char *name;
 };
 
-/*
- * GATE_CLK() is deprecated: Use GATE_CLK_POLLED() instead to ensure the clock
- * is running before we start making use of devices or registers.
- */
+/* A hardware-gated branch can be idle even with the software vote set. */
 #ifdef DEBUG
-#define GATE_CLK(clk, reg, val) [clk] = { reg, val, 0, #clk }
-#define GATE_CLK_POLLED(clk, en_reg, val, cbcr_reg) [clk] = { en_reg, val, cbcr_reg, #clk }
+#define GATE_CLK_NAME(name) name
 #else
-#define GATE_CLK(clk, reg, val) [clk] = { reg, val, 0, NULL }
-#define GATE_CLK_POLLED(clk, en_reg, val, cbcr_reg) [clk] = { en_reg, val, cbcr_reg, NULL }
+#define GATE_CLK_NAME(...) NULL
 #endif
+
+#define GATE_CLK_HWCG(clk, reg, val, cbcr, mask) \
+	[clk] = { reg, val, mask, cbcr, GATE_CLK_NAME(#clk) }
+#define GATE_CLK_POLLED(clk, reg, val, cbcr) \
+	[clk] = { reg, val, 0, cbcr, GATE_CLK_NAME(#clk) }
+/* Prefer GATE_CLK_POLLED() when the branch exposes a usable status bit. */
+#define GATE_CLK(clk, reg, val) \
+	[clk] = { reg, val, 0, 0, GATE_CLK_NAME(#clk) }
 
 struct qcom_reset_map {
 	unsigned int reg;
