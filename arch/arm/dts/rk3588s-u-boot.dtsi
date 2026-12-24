@@ -7,6 +7,10 @@
 #include <dt-bindings/phy/phy.h>
 
 / {
+	chosen {
+		u-boot,spl-boot-order = &sdmmc, &spi_nor, &sdhci, &spi_nand;
+	};
+
 	aliases {
 		mmc0 = &sdhci;
 		mmc1 = &sdmmc;
@@ -340,6 +344,16 @@
 
 &hw_decompress {
 	bootph-all;
+	status = "okay";
+};
+
+&otp {
+	bootph-pre-ram;
+	status = "okay";
+};
+
+&rng {
+	bootph-pre-ram;
 	status = "okay";
 };
 
