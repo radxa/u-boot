@@ -53,6 +53,59 @@ struct udevice *pci_get_controller(struct udevice *dev)
 	return dev;
 }
 
+/* Older DTs omit the flags cell even with a two-cell SMMU binding. */
+static bool pci_legacy_iommu_map(const __be32 *map, int cells)
+{
+	int i;
+
+	if (cells % 4)
+		return false;
+
+	for (i = 0; i < cells; i += 4) {
+		if (map[i + 1] != map[1] || be32_to_cpu(map[i + 3]) != 1)
+			return false;
+	}
+
+	return true;
+}
+
+int pci_get_iommu_map(struct udevice *bus, const __be32 **map, int *stride)
+{
+	const __be32 *prop;
+	ofnode iommu;
+	int len, cells;
+	u32 args;
+
+	prop = dev_read_prop(bus, "iommu-map", &len);
+	if (!prop || !len)
+		return 0;
+	if (len < 4 * sizeof(*prop) || len % sizeof(*prop))
+		return -EINVAL;
+
+	iommu = ofnode_get_by_phandle(be32_to_cpu(prop[1]));
+	if (!ofnode_valid(iommu))
+		return -ENODEV;
+
+	cells = len / sizeof(*prop);
+	args = ofnode_read_u32_default(iommu, "#iommu-cells", 1);
+
+	/*
+	 * A PCI mapping always includes the output ID, even for a
+	 * provider with no arguments in its direct "iommus" binding.
+	 */
+	if (!args || (args == 2 && pci_legacy_iommu_map(prop, cells)))
+		args = 1;
+	if (args > OF_MAX_PHANDLE_ARGS)
+		return -EINVAL;
+
+	*stride = 3 + args;
+	if (cells % *stride)
+		return -EINVAL;
+	*map = prop;
+
+	return cells;
+}
+
 pci_dev_t dm_pci_get_bdf(const struct udevice *dev)
 {
 	struct pci_child_plat *pplat = dev_get_parent_plat(dev);

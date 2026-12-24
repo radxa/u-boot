@@ -7,7 +7,7 @@
 
 #include <dm.h>
 #include <iommu.h>
-#include <malloc.h>
+#include <pci.h>
 #include <phys2bus.h>
 #include <asm/io.h>
 
@@ -16,58 +16,35 @@
 #if CONFIG_IS_ENABLED(PCI)
 static int dev_pci_iommu_enable(struct udevice *dev)
 {
-	struct udevice *parent = dev->parent;
-	struct udevice *dev_iommu;
-	u32 *iommu_map;
-	u32 iommu_map_mask, length, phandle, rid, rid_base;
-	int i, count, len, ret;
+	struct udevice *bus = dev->parent, *host;
+	const __be32 *map;
+	int i, cells, stride;
+	u32 rid;
 
-	while (parent) {
-		len = dev_read_size(parent, "iommu-map");
-		if (len > 0)
-			break;
-		parent = parent->parent;
-	}
-
-	if (len <= 0)
+	while (bus && !dev_read_bool(bus, "iommu-map"))
+		bus = bus->parent;
+	if (!bus)
 		return 0;
 
-	iommu_map = malloc(len);
-	if (!iommu_map)
-		return -ENOMEM;
+	cells = pci_get_iommu_map(bus, &map, &stride);
+	if (cells <= 0)
+		return cells;
 
-	count = len / sizeof(u32);
-	ret = dev_read_u32_array(parent, "iommu-map", iommu_map, count);
-	if (ret < 0) {
-		free(iommu_map);
-		return 0;
+	/* U-Boot numbers buses globally, but RIDs are local to the host. */
+	host = pci_get_controller(dev);
+	rid = (dm_pci_get_bdf(dev) - PCI_BDF(dev_seq(host), 0, 0)) >> 8;
+	rid &= dev_read_u32_default(bus, "iommu-map-mask", ~0);
+
+	for (i = 0; i < cells; i += stride) {
+		u32 base = be32_to_cpu(map[i]);
+		u32 len = be32_to_cpu(map[i + stride - 1]);
+
+		if (rid >= base && rid - base < len)
+			return uclass_get_device_by_phandle_id(UCLASS_IOMMU,
+							       be32_to_cpu(map[i + 1]),
+							       &dev->iommu);
 	}
 
-	iommu_map_mask = dev_read_u32_default(parent, "iommu-map-mask", ~0);
-	rid = (dm_pci_get_bdf(dev) >> 8) & iommu_map_mask;
-
-	/* Loop over entries until mapping is found. */
-	for (i = 0; i < count; i += 4) {
-		rid_base = iommu_map[i];
-		phandle = iommu_map[i + 1];
-		length = iommu_map[i + 3];
-
-		if (rid < rid_base || rid >= rid_base + length)
-			continue;
-
-		ret = uclass_get_device_by_phandle_id(UCLASS_IOMMU, phandle,
-						      &dev_iommu);
-		if (ret) {
-			debug("%s: uclass_get_device_by_ofnode failed: %d\n",
-			      __func__, ret);
-			free(iommu_map);
-			return ret;
-		}
-		dev->iommu = dev_iommu;
-		break;
-	}
-
-	free(iommu_map);
 	return 0;
 }
 #endif

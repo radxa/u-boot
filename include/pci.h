@@ -1317,6 +1317,16 @@ ulong pci_conv_size_to_32(ulong old, ulong value, uint offset,
 struct udevice *pci_get_controller(struct udevice *dev);
 
 /**
+ * pci_get_iommu_map() - Read a PCI bus's RID to IOMMU mapping
+ * @bus: PCI bus carrying the iommu-map property
+ * @map: Pointer to the big-endian cells in the device tree
+ * @stride: Number of cells in each entry, including the IOMMU specifier
+ *
+ * Return: Total cell count, zero for no map, or a negative error code
+ */
+int pci_get_iommu_map(struct udevice *bus, const __be32 **map, int *stride);
+
+/**
  * pci_get_regions() - obtain pointers to all the region types
  *
  * @dev:	Device to check

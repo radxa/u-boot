@@ -1142,6 +1142,11 @@
 		#iommu-cells = <0>;
 	};
 
+	pci_iommu: iommu@1 {
+		compatible = "sandbox,iommu";
+		#iommu-cells = <2>;
+	};
+
 	irq: irq {
 		compatible = "sandbox,irq";
 		interrupt-controller;
@@ -1621,6 +1626,8 @@
 		#size-cells = <2>;
 		ranges = <0x02000000 0 0x50000000 0x50000000 0 0x2000
 				0x01000000 0 0x60000000 0x60000000 0 0x2000>;
+		iommu-map = <0x40 &pci_iommu 0x10 0 1>,
+			    <0xf8 &pci_iommu 0x11 0 1>;
 		sandbox,dev-info = <0x08 0x00 0x1234 0x5678>;
 		pci@1f,0 {
 			compatible = "pci-generic";
