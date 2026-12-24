@@ -18,6 +18,7 @@
 
 #define USB30_PRIM_MASTER_CLK_CMD_RCGR 0xf020
 #define USB30_PRIM_MOCK_UTMI_CLK_CMD_RCGR 0xf038
+#define USB3_PRIM_PHY_AUX_CLK_CMD_RCGR 0xf064
 #define USB30_SEC_MASTER_CLK_CMD_RCGR 0x9e020
 #define USB30_SEC_MOCK_UTMI_CLK_CMD_RCGR 0x9e038
 #define PCIE_1_AUX_CLK_CMD_RCGR 0x8d058
@@ -149,7 +150,7 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 		clk_rcg_set_rate(priv->base, USB30_PRIM_MOCK_UTMI_CLK_CMD_RCGR, 1, 0);
 		return 19200000;
 	case GCC_USB3_PRIM_PHY_AUX_CLK_SRC:
-		clk_rcg_set_rate(priv->base, USB30_PRIM_MOCK_UTMI_CLK_CMD_RCGR, 1, 0);
+		clk_rcg_set_rate(priv->base, USB3_PRIM_PHY_AUX_CLK_CMD_RCGR, 1, 0);
 		return 19200000;
 	case GCC_USB30_SEC_MASTER_CLK:
 		freq = qcom_find_freq(ftbl_gcc_usb30_sec_master_clk_src, rate);
@@ -306,6 +307,9 @@ static int sc7280_enable(struct clk *clk)
 	debug("%s: clk %ld: %s\n", __func__, clk->id, sc7280_clks[clk->id].name);
 
 	switch (clk->id) {
+	case GCC_USB3_PRIM_PHY_AUX_CLK:
+		clk_rcg_set_rate(priv->base, USB3_PRIM_PHY_AUX_CLK_CMD_RCGR, 1, 0);
+		break;
 	case GCC_AGGRE_USB3_PRIM_AXI_CLK:
 		qcom_gate_clk_en(priv, GCC_USB30_PRIM_MASTER_CLK);
 		fallthrough;
