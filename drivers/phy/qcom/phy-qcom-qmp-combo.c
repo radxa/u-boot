@@ -4,9 +4,11 @@
  */
 
 #include <clk.h>
+#include <clk-uclass.h>
 #include <dm.h>
 #include <dm/device_compat.h>
 #include <dm/devres.h>
+#include <dm/lists.h>
 #include <dm/ofnode.h>
 #include <dm/ofnode_graph.h>
 #include <dt-bindings/phy/phy-qcom-qmp.h>
@@ -22,6 +24,8 @@
 #include <linux/err.h>
 
 #include "phy-qcom-qmp-common.h"
+#include "phy-qcom-qmp-combo-dp.h"
+#include "phy-qcom-dp-pll.h"
 
 #include "phy-qcom-qmp.h"
 #include "phy-qcom-qmp-pcs-misc-v3.h"
@@ -463,7 +467,14 @@ static const struct qmp_phy_init_tbl qmp_v3_usb3_pcs_tbl[] = {
 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RXEQTRAINING_RUN_TIME, 0x13),
 };
 
+struct qmp_dp_offsets {
+	u16 pll;
+	u16 tx[2];
+	u16 phy;
+};
+
 struct qmp_phy_cfg {
+	const struct qmp_dp_offsets *dp;
 	const struct qmp_combo_offsets *offsets;
 	const struct qmp_combo_regs *regs;
 	const struct qmp_phy_init_tbl *serdes_tbl;
@@ -512,6 +523,8 @@ struct qmp_combo {
 	void __iomem *pcs_misc;
 	struct clk *clks;
 	struct clk *pipe_clk;
+	unsigned int users;
+	struct qmp_combo_dp dp;
 	struct reset_ctl_bulk resets;
 	int num_resets;
 	struct udevice **vregs;
@@ -602,11 +615,11 @@ static int qmp_combo_read_orientation(struct qmp_combo *qmp)
 static int qmp_combo_com_init(struct qmp_combo *qmp)
 {
 	void __iomem *com = qmp->com;
-	void __iomem *pcs = qmp->pcs;
 	u32 val;
 	int ret, i, reversed;
 
-	reversed = qmp_combo_read_orientation(qmp);
+	/* Fixed DP lanes 0 and 1 select the reversed USB3/DP mapping. */
+	reversed = qmp->dp.phy ? 1 : qmp_combo_read_orientation(qmp);
 	if (reversed < 0)
 		return reversed;
 
@@ -667,8 +680,6 @@ static int qmp_combo_com_init(struct qmp_combo *qmp)
 
 	qphy_clrbits(com, QPHY_V3_DP_COM_SW_RESET, SW_RESET);
 
-	qphy_setbits(pcs, qmp->cfg->regs->pwrdn_ctrl, SW_PWRDN);
-
 	return 0;
 }
 
@@ -684,6 +695,8 @@ static int qmp_combo_usb_power_on(struct qmp_combo *qmp)
 	void __iomem *pcs_usb = qmp->pcs_usb;
 	u32 val;
 	int ret;
+
+	qphy_setbits(pcs, qmp->cfg->regs->pwrdn_ctrl, SW_PWRDN);
 
 	/* Serdes configuration */
 	qmp_configure(qmp->dev, serdes, cfg->serdes_tbl, cfg->serdes_tbl_num);
@@ -733,31 +746,34 @@ static int qmp_combo_usb_power_on(struct qmp_combo *qmp)
 	return 0;
 }
 
-static int qmp_combo_power_on(struct phy *phy)
+static int qmp_combo_init(struct phy *phy)
 {
 	struct qmp_combo *qmp = dev_get_priv(phy->dev);
 	int ret;
 
-	/* Initialize common block */
-	ret = qmp_combo_com_init(qmp);
-	if (ret)
-		return ret;
-
-	/* Initialize USB3-specific configuration */
-	ret = qmp_combo_usb_power_on(qmp);
-	if (ret) {
-		qmp_combo_com_exit(qmp);
-		return ret;
+	if (!qmp->users) {
+		ret = qmp_combo_com_init(qmp);
+		if (ret)
+			return ret;
 	}
+
+	if (IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) && phy->id == QMP_USB43DP_DP_PHY) {
+		qmp_dp_aux_init(&qmp->dp);
+	} else {
+		ret = qmp_combo_usb_power_on(qmp);
+		if (ret) {
+			if (!qmp->users)
+				qmp_combo_com_exit(qmp);
+			return ret;
+		}
+	}
+	qmp->users++;
 
 	return 0;
 }
 
-static int qmp_combo_power_off(struct phy *phy)
+static void qmp_combo_usb_power_off(struct qmp_combo *qmp)
 {
-	struct qmp_combo *qmp = dev_get_priv(phy->dev);
-	void __iomem *com = qmp->com;
-
 	clk_disable(qmp->pipe_clk);
 
 	/* PHY reset */
@@ -769,9 +785,21 @@ static int qmp_combo_power_off(struct phy *phy)
 
 	/* Put PHY into POWER DOWN state: active low */
 	qphy_clrbits(qmp->pcs, qmp->cfg->regs->pwrdn_ctrl, SW_PWRDN);
+}
 
-	/* Power down common block */
-	qphy_clrbits(com, QPHY_V3_DP_COM_POWER_DOWN_CTRL, SW_PWRDN);
+static int qmp_combo_exit(struct phy *phy)
+{
+	struct qmp_combo *qmp = dev_get_priv(phy->dev);
+
+	if (phy->id == QMP_USB43DP_USB3_PHY)
+		qmp_combo_usb_power_off(qmp);
+	else if (IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) && qmp->dp.powered)
+		qmp_dp_power_off(&qmp->dp);
+
+	if (--qmp->users)
+		return 0;
+
+	qphy_clrbits(qmp->com, QPHY_V3_DP_COM_POWER_DOWN_CTRL, SW_PWRDN);
 
 	return qmp_combo_com_exit(qmp);
 }
@@ -843,6 +871,25 @@ static int qmp_combo_vreg_init(struct qmp_combo *qmp)
 	return 0;
 }
 
+static bool qmp_combo_fixed_dp(struct udevice *dev)
+{
+	const struct qmp_phy_cfg *cfg = (const void *)dev_get_driver_data(dev);
+	ofnode node = dev_ofnode(dev);
+	ofnode ep;
+	u32 lanes[2];
+
+	if (!IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) || !cfg || !cfg->dp ||
+	    ofnode_read_bool(node, "orientation-switch"))
+		return false;
+
+	ep = ofnode_graph_get_endpoint_by_regs(node, 0, -1);
+	if (!ofnode_valid(ep) || ofnode_read_size(ep, "data-lanes") != sizeof(lanes) ||
+	    ofnode_read_u32_array(ep, "data-lanes", lanes, 2) || lanes[0] || lanes[1] != 1)
+		return false;
+
+	return true;
+}
+
 static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 {
 	const struct qmp_phy_cfg *cfg = qmp->cfg;
@@ -857,6 +904,13 @@ static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 	base = (void __iomem *)dev_read_addr(dev);
 	if (IS_ERR(base))
 		return PTR_ERR(base);
+
+	if (qmp_combo_fixed_dp(dev)) {
+		qmp->dp.pll = base + cfg->dp->pll;
+		qmp->dp.tx[0] = base + cfg->dp->tx[0];
+		qmp->dp.tx[1] = base + cfg->dp->tx[1];
+		qmp->dp.phy = base + cfg->dp->phy;
+	}
 
 	qmp->com = base + offs->com;
 	qmp->serdes = base + offs->usb3_serdes;
@@ -907,7 +961,14 @@ static int qmp_combo_probe(struct udevice *dev)
 	return ret;
 }
 
+static const struct qmp_dp_offsets sc7280_dp_offsets = {
+	.pll = 0x2000,
+	.tx = { 0x2200, 0x2600 },
+	.phy = 0x2a00,
+};
+
 static const struct qmp_phy_cfg sc7280_usb3dpphy_cfg = {
+	.dp			= &sc7280_dp_offsets,
 	.offsets		= &qmp_combo_offsets_v3,
 	.regs			= &qmp_combo_regs_v4,
 	.serdes_tbl		= sm8150_usb3_serdes_tbl,
@@ -966,25 +1027,100 @@ static const struct qmp_phy_cfg sdm845_usb3dpphy_cfg = {
 	.has_pwrdn_delay	= true,
 };
 
+static int qmp_combo_configure(struct phy *phy, void *params)
+{
+	struct qmp_combo *qmp = dev_get_priv(phy->dev);
+
+	if (!IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) || phy->id != QMP_USB43DP_DP_PHY)
+		return 0;
+
+	return qmp_dp_configure(&qmp->dp, params);
+}
+
+static int qmp_combo_power_on(struct phy *phy)
+{
+	struct qmp_combo *qmp = dev_get_priv(phy->dev);
+
+	if (!IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) || phy->id != QMP_USB43DP_DP_PHY)
+		return 0;
+
+	return qmp_dp_power_on(phy->dev, &qmp->dp);
+}
+
+static int qmp_combo_power_off(struct phy *phy)
+{
+	struct qmp_combo *qmp = dev_get_priv(phy->dev);
+
+	if (IS_ENABLED(CONFIG_PHY_QCOM_QMP_COMBO_DP) && phy->id == QMP_USB43DP_DP_PHY)
+		qmp_dp_power_off(&qmp->dp);
+
+	return 0;
+}
+
+#if CONFIG_IS_ENABLED(PHY_QCOM_QMP_COMBO_DP)
+static ulong qmp_combo_clk_rate(struct clk *clk)
+{
+	struct qmp_combo *qmp = dev_get_priv(dev_get_parent(clk->dev));
+	struct qmp_combo_dp *dp = &qmp->dp;
+
+	if (!dp->powered)
+		return 0;
+
+	switch (clk->id) {
+	case QMP_USB43DP_DP_LINK_CLK:
+		return dp->cfg->rate * 100000UL;
+	case QMP_USB43DP_DP_VCO_DIV_CLK:
+		return qcom_dp_vco_rate(dp->cfg);
+	default:
+		return -EINVAL;
+	}
+}
+
+static const struct clk_ops qmp_combo_clk_ops = {
+	.get_rate = qmp_combo_clk_rate,
+};
+
+U_BOOT_DRIVER(qmp_combo_clk) = {
+	.name = "qmp_combo_clk",
+	.id = UCLASS_CLK,
+	.ops = &qmp_combo_clk_ops,
+	.flags = DM_FLAG_DEFAULT_PD_CTRL_OFF,
+};
+#endif
+
+static int qmp_combo_bind(struct udevice *dev)
+{
+	if (!qmp_combo_fixed_dp(dev))
+		return 0;
+
+	return device_bind_driver_to_node(dev, "qmp_combo_clk", dev->name,
+					  dev_ofnode(dev), NULL);
+}
+
 static int qmp_combo_xlate(struct phy *phy, struct ofnode_phandle_args *args)
 {
+	struct qmp_combo *qmp = dev_get_priv(phy->dev);
+
 	if (args->args_count != 1) {
 		debug("Invalid args_count: %d\n", args->args_count);
 		return -EINVAL;
 	}
 
-	/* We only support the USB3 phy at slot 0 */
-	if (args->args[0] != QMP_USB43DP_USB3_PHY)
+	if (args->args[0] != QMP_USB43DP_USB3_PHY &&
+	    (args->args[0] != QMP_USB43DP_DP_PHY || !qmp->dp.phy))
 		return -EINVAL;
 
-	phy->id = QMP_USB43DP_USB3_PHY;
+	phy->id = args->args[0];
 
 	return 0;
 }
 
 static struct phy_ops qmp_combo_ops = {
-	.init = qmp_combo_power_on,
-	.exit = qmp_combo_power_off,
+	.init = qmp_combo_init,
+	.exit = qmp_combo_exit,
+	.power_on = qmp_combo_power_on,
+	.power_off = qmp_combo_power_off,
+	.configure = qmp_combo_configure,
 	.of_xlate = qmp_combo_xlate,
 };
 
@@ -1009,6 +1145,7 @@ U_BOOT_DRIVER(qmp_combo) = {
 	.id = UCLASS_PHY,
 	.of_match = qmp_combo_ids,
 	.ops = &qmp_combo_ops,
+	.bind = qmp_combo_bind,
 	.probe = qmp_combo_probe,
 	.priv_auto = sizeof(struct qmp_combo),
 };

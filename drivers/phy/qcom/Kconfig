@@ -32,8 +32,11 @@ config PHY_QCOM_QMP_COMBO
 	depends on PHY && ARCH_SNAPDRAGON
 	help
 	  Enable this to support the USB3-DP Combo QMP PHY on various Qualcomm
-	  chipsets. This driver supports the USB3 PHY functionality of the combo
-	  PHY (USB3 + DisplayPort). Currently only USB3 mode is supported.
+	  chipsets. The USB3 and DisplayPort halves share power and resets.
+
+config PHY_QCOM_QMP_COMBO_DP
+	bool
+	depends on PHY_QCOM_QMP_COMBO && CLK
 
 config PHY_QCOM_QMP_PCIE
 	bool "Qualcomm QMP PCIe PHY driver"
