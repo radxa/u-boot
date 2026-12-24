@@ -14,6 +14,13 @@ config PHY_QCOM_DP
 	  clock outputs on SC8280XP. This supports RBR and HBR operation
 	  on one, two or four lanes.
 
+config PHY_QCOM_DSI_7NM
+	bool "Qualcomm 7 nm DSI PHY"
+	depends on PHY && ARCH_SNAPDRAGON && CLK && DM_REGULATOR
+	help
+	  Support the standalone D-PHY v4.1 and its byte and pixel clock
+	  outputs on SC7280.
+
 config PHY_QCOM_IPQ4019_USB
 	bool "Qualcomm IPQ4019 USB PHY driver"
 	depends on PHY && ARCH_IPQ40XX
