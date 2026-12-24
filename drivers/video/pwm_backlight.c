@@ -240,9 +240,11 @@ static int pwm_backlight_set_brightness(struct udevice *dev, int percent)
 	}
 	if (disable) {
 		dm_gpio_set_value(&priv->enable, 0);
-		ret = regulator_set_enable_if_allowed(priv->reg, false);
-		if (ret && ret != -ENOSYS)
-			return log_ret(ret);
+		if (priv->reg) {
+			ret = regulator_set_enable_if_allowed(priv->reg, false);
+			if (ret && ret != -ENOSYS)
+				return log_ret(ret);
+		}
 
 		priv->enabled = false;
 	}
