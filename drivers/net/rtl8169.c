@@ -104,11 +104,6 @@ static int media[MAX_UNITS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 #define RTL_R16(reg)		readw((void *)(ioaddr + (reg)))
 #define RTL_R32(reg)		readl((void *)(ioaddr + (reg)))
 
-#define bus_to_phys(a)	pci_mem_to_phys((pci_dev_t)(unsigned long)dev->priv, \
-	(pci_addr_t)(unsigned long)a)
-#define phys_to_bus(a)	pci_phys_to_mem((pci_dev_t)(unsigned long)dev->priv, \
-	(phys_addr_t)a)
-
 enum RTL8169_registers {
 	MAC0 = 0,		/* Ethernet hardware address. */
 	MAR0 = 8,		/* Multicast filter. */
@@ -302,15 +297,13 @@ enum _DescStatusBit {
 struct TxDesc {
 	u32 status;
 	u32 vlan_tag;
-	u32 buf_addr;
-	u32 buf_Haddr;
+	__le64 buf_addr;
 };
 
 struct RxDesc {
 	u32 status;
 	u32 vlan_tag;
-	u32 buf_addr;
-	u32 buf_Haddr;
+	__le64 buf_addr;
 };
 
 static unsigned char rxdata[RX_BUF_LEN];
@@ -598,16 +591,13 @@ static int rtl_recv_common(struct udevice *dev, unsigned long dev_iobase,
 			rtl_inval_buffer(tpc->RxBufferRing[cur_rx], length);
 			memcpy(rxdata, tpc->RxBufferRing[cur_rx], length);
 
+			/* The NIC leaves the RX buffer address intact. */
 			if (cur_rx == NUM_RX_DESC - 1)
 				tpc->RxDescArray[cur_rx].status =
 					cpu_to_le32((OWNbit | EORbit) + RX_BUF_SIZE);
 			else
 				tpc->RxDescArray[cur_rx].status =
 					cpu_to_le32(OWNbit + RX_BUF_SIZE);
-			tpc->RxDescArray[cur_rx].buf_addr = cpu_to_le32(
-				dm_pci_mem_to_phys(dev,
-					(pci_addr_t)(unsigned long)
-					tpc->RxBufferRing[cur_rx]));
 			rtl_flush_rx_desc(&tpc->RxDescArray[cur_rx]);
 			*packetp = rxdata;
 		} else {
@@ -674,9 +664,7 @@ static int rtl_send_common(struct udevice *dev, unsigned long dev_iobase,
 
 	rtl_flush_buffer(ptxb, ALIGN(len, RTL8169_ALIGN));
 
-	tpc->TxDescArray[entry].buf_Haddr = 0;
-	tpc->TxDescArray[entry].buf_addr = cpu_to_le32(
-		dm_pci_mem_to_phys(dev, (pci_addr_t)(unsigned long)ptxb));
+	tpc->TxDescArray[entry].buf_addr = cpu_to_le64(dm_pci_virt_to_mem(dev, ptxb));
 	if (entry != (NUM_TX_DESC - 1)) {
 		tpc->TxDescArray[entry].status =
 			cpu_to_le32((OWNbit | FSbit | LSbit) |
@@ -749,6 +737,7 @@ static void rtl8169_set_rx_mode(void)
 static void rtl8169_hw_start(struct udevice *dev)
 {
 	u8 version = rtl_chip_info[tpc->chipset].version;
+	pci_addr_t tx, rx;
 	u16 tx_desc_mode;
 	u32 i;
 
@@ -822,12 +811,12 @@ static void rtl8169_hw_start(struct udevice *dev)
 
 	tpc->cur_rx = 0;
 
-	RTL_W32(TxDescStartAddrLow, dm_pci_mem_to_phys(dev,
-			(pci_addr_t)(unsigned long)tpc->TxDescArray));
-	RTL_W32(TxDescStartAddrHigh, (unsigned long)0);
-	RTL_W32(RxDescStartAddrLow, dm_pci_mem_to_phys(
-			dev, (pci_addr_t)(unsigned long)tpc->RxDescArray));
-	RTL_W32(RxDescStartAddrHigh, (unsigned long)0);
+	tx = dm_pci_virt_to_mem(dev, tpc->TxDescArray);
+	rx = dm_pci_virt_to_mem(dev, tpc->RxDescArray);
+	RTL_W32(TxDescStartAddrHigh, upper_32_bits(tx));
+	RTL_W32(TxDescStartAddrLow, lower_32_bits(tx));
+	RTL_W32(RxDescStartAddrHigh, upper_32_bits(rx));
+	RTL_W32(RxDescStartAddrLow, lower_32_bits(rx));
 
 	/* RTL-8169sc/8110sc or later version */
 	if (tpc->chipset > 5)
@@ -868,6 +857,9 @@ static void rtl8169_init_ring(struct udevice *dev)
 	}
 
 	for (i = 0; i < NUM_RX_DESC; i++) {
+		tpc->RxBufferRing[i] = &rxb[i * RX_BUF_SIZE];
+		tpc->RxDescArray[i].buf_addr =
+			cpu_to_le64(dm_pci_virt_to_mem(dev, tpc->RxBufferRing[i]));
 		if (i == (NUM_RX_DESC - 1))
 			tpc->RxDescArray[i].status =
 				cpu_to_le32((OWNbit | EORbit) + RX_BUF_SIZE);
@@ -875,9 +867,6 @@ static void rtl8169_init_ring(struct udevice *dev)
 			tpc->RxDescArray[i].status =
 				cpu_to_le32(OWNbit + RX_BUF_SIZE);
 
-		tpc->RxBufferRing[i] = &rxb[i * RX_BUF_SIZE];
-		tpc->RxDescArray[i].buf_addr = cpu_to_le32(dm_pci_mem_to_phys(
-			dev, (pci_addr_t)(unsigned long)tpc->RxBufferRing[i]));
 		rtl_flush_rx_desc(&tpc->RxDescArray[i]);
 	}
 
