@@ -310,6 +310,14 @@ int edid_get_ranges(struct edid1_info *edid, unsigned int *hmin,
 struct display_timing;
 
 /**
+ * edid_decode_timing() - Decode a detailed timing descriptor
+ *
+ * @t: EDID detailed timing descriptor with a nonzero pixel clock
+ * @timing: Decoded timing, to be validated by the caller
+ */
+void edid_decode_timing(const struct edid_detailed_timing *t, struct display_timing *timing);
+
+/**
  * edid_get_timing_validate() - Get basic digital display parameters with
  * mode selection callback
  *

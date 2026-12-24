@@ -266,18 +266,12 @@ static void set_entry(struct timing_entry *entry, u32 value)
 	entry->max = value;
 }
 
-/**
- * decode_timing() - Decoding an 18-byte detailed timing record
- *
- * @buf:	Pointer to EDID detailed timing record
- * @timing:	Place to put timing
- */
-static void decode_timing(u8 *buf, struct display_timing *timing)
+void edid_decode_timing(const struct edid_detailed_timing *t, struct display_timing *timing)
 {
+	const u8 *buf = (const u8 *)t;
 	uint x_mm, y_mm;
 	unsigned int ha, hbl, hso, hspw, hborder;
 	unsigned int va, vbl, vso, vspw, vborder;
-	struct edid_detailed_timing *t = (struct edid_detailed_timing *)buf;
 
 	/* Edid contains pixel clock in terms of 10KHz */
 	set_entry(&timing->pixelclock, (buf[0] + (buf[1] << 8)) * 10000);
@@ -373,7 +367,7 @@ static bool edid_find_valid_detailed_timing(void *buf, int count,
 
 	for (i = 0; i < count && !found; i++, t++)
 		if (EDID_DETAILED_TIMING_PIXEL_CLOCK(*t) != 0) {
-			decode_timing((u8 *)t, timing);
+			edid_decode_timing(t, timing);
 			if (mode_valid)
 				found = mode_valid(mode_valid_priv,
 						   timing);
