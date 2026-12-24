@@ -129,6 +129,7 @@ obj-$(CONFIG_DM_PWM) += pwm.o
 obj-$(CONFIG_ARM_FFA_TRANSPORT) += ffa.o
 obj-$(CONFIG_PHY_QCA8081) += qca8081.o
 obj-$(CONFIG_VIDEO_QCOM_DP_MODES) += qcom_dp.o
+obj-$(CONFIG_VIDEO_QCOM_TIMING) += qcom_dpu.o
 obj-$(CONFIG_QFW) += qfw.o
 obj-$(CONFIG_RAM) += ram.o
 obj-y += regmap.o
