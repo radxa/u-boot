@@ -26,6 +26,8 @@
 #include <soc/qcom/geni-se.h>
 #include <soc/qcom/qup-fw-load.h>
 
+#define GENI_I2C_CLK_HZ		19200000
+
 #define SE_I2C_TX_TRANS_LEN		0x26c
 #define SE_I2C_RX_TRANS_LEN		0x270
 #define SE_I2C_SCL_COUNTERS		0x278
@@ -325,6 +327,13 @@ static int geni_i2c_enable_clocks(struct udevice *dev, struct geni_i2c_priv *gen
 			dev_err(dev, "clk_enable core failed %d\n", ret);
 			return ret;
 		}
+	} else {
+		ulong rate;
+
+		/* The SCL timing table assumes a 19.2 MHz source. */
+		rate = clk_set_rate(&geni->se, GENI_I2C_CLK_HZ);
+		if (IS_ERR_VALUE(rate) && rate != -ENOSYS)
+			return (int)rate;
 	}
 
 	ret = clk_enable(&geni->se);
