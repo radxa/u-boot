@@ -27,6 +27,7 @@
 #define UFS_PHY_ICE_CORE_CLK_CMD_RCGR 0x7706c
 #define UFS_PHY_PHY_AUX_CLK_CMD_RCGR 0x770a0
 #define UFS_PHY_UNIPRO_CORE_CLK_CMD_RCGR 0x77084
+#define SDCC1_APPS_CLK_CMD_RCGR 0x7500c
 #define SDCC2_APPS_CLK_CMD_RCGR 0x1400c
 
 #define APCS_GPLL9_STATUS 0x1c000
@@ -86,6 +87,17 @@ static const struct freq_tbl ftbl_gcc_ufs_phy_unipro_core_clk_src[] = {
 	F(75000000, CFG_CLK_SRC_GPLL0_EVEN, 4, 0, 0),
 	F(150000000, CFG_CLK_SRC_GPLL0_EVEN, 2, 0, 0),
 	F(300000000, CFG_CLK_SRC_GPLL0_EVEN, 1, 0, 0),
+	{ }
+};
+
+/* SDCC1 can use GPLL0 for all non-HS200 modes. */
+static const struct freq_tbl ftbl_gcc_sdcc1_apps_clk_src[] = {
+	F(400000, CFG_CLK_SRC_CXO, 12, 1, 4),
+	F(19200000, CFG_CLK_SRC_CXO, 1, 0, 0),
+	F(20000000, CFG_CLK_SRC_GPLL0_EVEN, 5, 1, 3),
+	F(25000000, CFG_CLK_SRC_GPLL0_EVEN, 12, 0, 0),
+	F(50000000, CFG_CLK_SRC_GPLL0_EVEN, 6, 0, 0),
+	F(100000000, CFG_CLK_SRC_GPLL0_EVEN, 3, 0, 0),
 	{ }
 };
 
@@ -171,6 +183,11 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 	case GCC_UFS_PHY_UNIPRO_CORE_CLK:
 		freq = qcom_find_freq(ftbl_gcc_ufs_phy_unipro_core_clk_src, rate);
 		clk_rcg_set_rate_mnd(priv->base, UFS_PHY_UNIPRO_CORE_CLK_CMD_RCGR,
+				     freq->pre_div, freq->m, freq->n, freq->src, 8);
+		return freq->freq;
+	case GCC_SDCC1_APPS_CLK:
+		freq = qcom_find_freq(ftbl_gcc_sdcc1_apps_clk_src, rate);
+		clk_rcg_set_rate_mnd(priv->base, SDCC1_APPS_CLK_CMD_RCGR,
 				     freq->pre_div, freq->m, freq->n, freq->src, 8);
 		return freq->freq;
 	case GCC_SDCC2_APPS_CLK:
