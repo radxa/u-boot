@@ -2056,9 +2056,12 @@ static int ufshcd_change_power_mode(struct ufs_hba *hba,
 	if (pwr_mode->pwr_rx == FASTAUTO_MODE ||
 	    pwr_mode->pwr_tx == FASTAUTO_MODE ||
 	    pwr_mode->pwr_rx == FAST_MODE ||
-	    pwr_mode->pwr_tx == FAST_MODE)
-		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HSSERIES),
-			       pwr_mode->hs_rate);
+	    pwr_mode->pwr_tx == FAST_MODE) {
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HSSERIES),
+				     pwr_mode->hs_rate);
+		if (ret)
+			return ret;
+	}
 
 	ret = ufshcd_uic_change_pwr_mode(hba, pwr_mode->pwr_rx << 4 |
 					 pwr_mode->pwr_tx);
