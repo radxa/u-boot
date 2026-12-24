@@ -20,6 +20,7 @@ obj-$(CONFIG_CLK_QCOM_SC7180) += clock-sc7180.o
 obj-$(CONFIG_CLK_QCOM_SC7280) += clock-sc7280.o
 obj-$(CONFIG_CLK_QCOM_SC8280XP) += clock-sc8280xp.o
 obj-$(CONFIG_CLK_QCOM_DISPCC) += dispcc.o
+obj-$(CONFIG_CLK_QCOM_DISPCC_SC7280) += dispcc-sc7280.o
 obj-$(CONFIG_CLK_QCOM_DISPCC_SC8280XP) += dispcc-sc8280xp.o
 obj-$(CONFIG_CLK_QCOM_SM6115) += clock-sm6115.o
 obj-$(CONFIG_CLK_QCOM_SM6125) += clock-sm6125.o

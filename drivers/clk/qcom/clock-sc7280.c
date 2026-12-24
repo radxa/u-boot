@@ -186,6 +186,12 @@ static ulong sc7280_set_rate(struct clk *clk, ulong rate)
 }
 
 static const struct gate_clk sc7280_clks[] = {
+	/* The display AHB branch can remain gated until the MDSS GDSC is on. */
+	GATE_CLK(GCC_DISP_AHB_CLK, 0x27004, BIT(0)),
+	GATE_CLK_POLLED(GCC_DISP_XO_CLK, 0x2701c, BIT(0), 0x2701c),
+	GATE_CLK(GCC_DISP_GPLL0_CLK_SRC, 0x52000, BIT(7)),
+	GATE_CLK(GCC_DISP_HF_AXI_CLK, 0x2700c, BIT(0)),
+	GATE_CLK(GCC_DISP_SF_AXI_CLK, 0x27014, BIT(0)),
 	GATE_CLK_POLLED(GCC_CFG_NOC_USB3_PRIM_AXI_CLK, 0xf07c, BIT(0), 0xf07c),
 	GATE_CLK_POLLED(GCC_USB30_PRIM_MASTER_CLK, 0xf010, BIT(0), 0xf010),
 	GATE_CLK_POLLED(GCC_AGGRE_USB3_PRIM_AXI_CLK, 0xf080, BIT(0), 0xf080),
@@ -273,6 +279,7 @@ static int sc7280_enable_qup(const struct msm_clk_priv *priv, ulong id,
 static int sc7280_enable(struct clk *clk)
 {
 	struct msm_clk_priv *priv = dev_get_priv(clk->dev);
+	int ret;
 
 	if (priv->data->num_clks <= clk->id) {
 		debug("%s: unknown clk id %lu\n", __func__, clk->id);
@@ -302,6 +309,14 @@ static int sc7280_enable(struct clk *clk)
 	case GCC_PCIE_1_AUX_CLK:
 		clk_rcg_set_rate_mnd(priv->base, PCIE_1_AUX_CLK_CMD_RCGR, 1, 0, 0,
 				     CFG_CLK_SRC_CXO, 16);
+		break;
+	case GCC_DISP_GPLL0_CLK_SRC:
+		ret = qcom_gate_clk_en(priv, GCC_DISP_XO_CLK);
+		if (ret)
+			return ret;
+		ret = qcom_gate_clk_en(priv, GCC_DISP_AHB_CLK);
+		if (ret)
+			return ret;
 		break;
 	case GCC_QUPV3_WRAP0_S0_CLK ... GCC_QUPV3_WRAP0_S7_CLK:
 		return sc7280_enable_qup(priv, clk->id, GCC_QUPV3_WRAP_0_M_AHB_CLK,
