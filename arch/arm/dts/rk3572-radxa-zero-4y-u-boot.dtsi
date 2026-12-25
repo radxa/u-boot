@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+#include "rk3572-radxa-zero-4-u-boot.dtsi"
+
+/ {
+	aliases {
+		/* Rockchip uses mmc1 for the SD card even without eMMC. */
+		/delete-property/ mmc0;
+	};
+
+	chosen {
+		u-boot,spl-boot-order = &sdmmc0;
+	};
+};
+
+&gmac1 {
+	status = "disabled";
+};
+
+&sdhci {
+	status = "disabled";
+};
+
+&fspi0 {
+	status = "disabled";
+};
+
+&ufs {
+	status = "disabled";
+};
