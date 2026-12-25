@@ -11,6 +11,10 @@
  #include <linux/usb/phy-rockchip-naneng-combphy.h>
  #include <asm/io.h>
  #include <rockusb.h>
+#include <adc.h>
+#include <env.h>
+#include <init.h>
+#include <linux/kernel.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -89,3 +93,46 @@ int board_usb_cleanup(int index, enum usb_init_type init)
 	return 0;
 }
 #endif
+
+#define SARADC_ADDR	"adc@2c1e0000"
+#define HW_ID_CHANNEL	2
+
+static const struct {
+	unsigned int low;
+	unsigned int high;
+	const char *fdtfile;
+} variants[] = {
+	/* SARADC_IN2: NC/10k on ZERO 4W, 10k/1.13k on ZERO 4Y. */
+	{ 0, 40, "rockchip/rk3572-radxa-zero-4w.dtb" },
+	{ 380, 460, "rockchip/rk3572-radxa-zero-4y.dtb" },
+};
+
+/* Use the same post-environment board identification hook as RK3576. */
+int mac_read_from_eeprom(void)
+{
+	unsigned int hw_id, i;
+	int ret;
+
+	if (!CONFIG_IS_ENABLED(ADC))
+		return 0;
+
+	ret = adc_channel_single_shot(SARADC_ADDR, HW_ID_CHANNEL, &hw_id);
+	if (ret) {
+		printf("HW_ID read failed (%d), keeping fdtfile\n", ret);
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(variants); i++) {
+		if (hw_id < variants[i].low || hw_id > variants[i].high)
+			continue;
+
+		if (env_set("fdtfile", variants[i].fdtfile))
+			printf("HW_ID=%u: failed to set fdtfile\n", hw_id);
+		else
+			printf("HW_ID=%u: fdtfile=%s\n", hw_id, variants[i].fdtfile);
+		return 0;
+	}
+
+	printf("Unknown HW_ID=%u, keeping fdtfile\n", hw_id);
+	return 0;
+}
