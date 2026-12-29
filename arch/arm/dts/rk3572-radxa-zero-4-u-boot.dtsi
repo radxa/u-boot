@@ -45,15 +45,8 @@
 };
 
 &hdmi {
-	clocks = <&cru PCLK_HDMITX0>,
-		 <&cru CLK_HDMITXHPD>,
-		 <&cru CLK_HDMITX0_EARC>,
-		 <&cru CLK_HDMITX0_REF>,
-		 <&cru MCLK_SAI4>,
-		 <&cru DCLK_VP0>,
-		 <&cru DCLK_VP1>,
-		 <&cru HCLK_VO_ROOT>,
-		 <&hdptxphy>;
+	clocks = <&cru CLK_HDMITX0_REF>, <&hdptxphy>;
+	clock-names = "hdmitx_ref", "link_clk";
 	phys = <&hdptxphy>;
 };
 
@@ -67,9 +60,6 @@
 
 &hdptxphy {
 	bootph-all;
-	clocks = <&cru CLK_VOSUBSYS_REF>, <&cru PCLK_HDPTXPHY>;
-	clock-names = "ref", "apb";
-	clock-output-names = "clk_hdmiphy_pixel0";
 	#clock-cells = <0>;
 };
 
