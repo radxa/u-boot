@@ -11,10 +11,10 @@
  #include <linux/usb/phy-rockchip-naneng-combphy.h>
  #include <asm/io.h>
  #include <rockusb.h>
-#include <adc.h>
-#include <env.h>
-#include <init.h>
-#include <linux/kernel.h>
+ #include <adc.h>
+ #include <env.h>
+ #include <init.h>
+ #include <linux/kernel.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
