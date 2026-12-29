@@ -77,6 +77,14 @@
 	bootph-all;
 };
 
+&fspi0 {
+	status = "disabled";
+};
+
+&ufs {
+	status = "disabled";
+};
+
 &sdmmc0 {
 	/delete-property/ sd-uhs-sdr104;
 	no-1-8-v;

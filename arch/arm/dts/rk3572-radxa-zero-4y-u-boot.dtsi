@@ -23,11 +23,3 @@
 &sdhci {
 	status = "disabled";
 };
-
-&fspi0 {
-	status = "disabled";
-};
-
-&ufs {
-	status = "disabled";
-};

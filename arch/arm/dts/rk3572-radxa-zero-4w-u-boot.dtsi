@@ -10,11 +10,3 @@
 		u-boot,spl-boot-order = &sdmmc0, "same-as-spl", &sdhci;
 	};
 };
-
-&fspi0 {
-	status = "disabled";
-};
-
-&ufs {
-	status = "disabled";
-};
